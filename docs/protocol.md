@@ -146,12 +146,12 @@ These are the main ways the design could mislead, and how each is handled.
 
 ## 30-hour plan
 
-The core is E1 and E2, with about 27 of the sprint's [30 hours](https://bluedot.org/courses/technical-ai-safety-project) planned. Hours are my estimates. E3 runs only if the schedule allows, and otherwise becomes the stated follow-up.
+My estimates total about 37–50 hours against the sprint's [30 hours](https://bluedot.org/courses/technical-ai-safety-project). E1 and E2 are the core and E3 is the stretch; all three stay in scope for now.
 
-1. **Stage 0, about 3 hours: reproduce the perceived-role probes.** Run the demo on gpt-oss-20b. *Gate:* probes separate tags on held-out neutral text. If not, stop and diagnose before anything else.
-2. **Stage 1, about 10 hours: E1.** Build matched pairs, run the projection, train the residual probe with controls. *Gate:* positive control passes and the perceived-role probe is at chance after projection. If the gate fails, fix the erasure step before reading any result.
-3. **Stage 2, about 6 hours: E2.** Predict attack success from residual tag signal within each style condition. *Gate:* sample size is enough to estimate an effect with an interval. If not, report E1 alone.
-4. **Stage 3, about 4 hours, stretch: E3.** Steering with target check and controls. Skip if Stages 1 and 2 overrun.
+1. **Stage 0, about 5–8 hours: reproduce the perceived-role probes.** Run the demo on gpt-oss-20b; most of the time is environment setup (the transformers version clash, RAPIDS cuML). *Gate:* probes separate tags on held-out neutral text. If not, stop and diagnose before anything else.
+2. **Stage 1, about 10–14 hours: E1.** Build matched pairs, run the projection, train the residual probe with controls. *Gate:* positive control passes and the perceived-role probe is at chance after projection. If the gate fails, fix the erasure step before reading any result. The upper end allows for switching to LEACE.
+3. **Stage 2, about 8–12 hours: E2.** Generate and grade the 626 attacks, then predict attack success from residual tag signal within each style condition. *Gate:* sample size is enough to estimate an effect with an interval. If not, report E1 alone.
+4. **Stage 3, about 6–8 hours, stretch: E3.** Steering with target check and controls. Skip if Stages 1 and 2 overrun.
 5. **Write-up, about 8 hours.** BlueDot's own guide says to plan at least a full day for this. Lead with the finding, include the two figures, and state the limits from the interpretation table.
 
 **Stopping rule.** If a gate fails and cannot be repaired within its stage, write up what was learned as a negative or partial result rather than pushing on.
