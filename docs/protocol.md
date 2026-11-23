@@ -127,6 +127,22 @@ These are the main ways the design could mislead, and how each is handled.
 3. Train a refitted linear probe and a small MLP probe per layer on what remains. Include a probe on random labels (selectivity baseline) and neutral web text under each tag (positive control).
 4. Report accuracy minus control accuracy per layer, split by token distance from the tag.
 
+**What E1 erases.** Within a matched pair the text and style are identical, so any activation difference is caused by the tag. The question is where that effect lives: in the shared channel that tag and style both feed (the perceived-role directions, which the tag nudges slightly even under conflict), or in a tag-only channel that ignores style. E1 must erase the whole shared channel and keep any tag-only channel.
+
+Toy example with three numbers, (a, b, c):
+
+| Number | What it is | On neutral text | Under conflict |
+| --- | --- | --- | --- |
+| a | Shared channel; the perceived-role probe reads it | Tracks the role | Follows style, small tag nudge |
+| b | Shared channel, correlated with a; the probe barely uses it | Tracks the role | Follows style, small tag nudge |
+| c | Tag-only channel (H1 or H2 only) | Tracks the role, since tag and role agree | Tracks the tag |
+
+- *Projecting out the probe's direction* removes a only. The leftover nudge in b can put the residual probe above control under H0: a false positive.
+- *LEACE* (LEAst-squares Concept Erasure, Belrose et al.) removes a label so no linear classifier beats chance, with minimal change to the activations. *Fit on neutral text*, it removes a, b and also c, because c predicts the role there: a false negative under H1 or H2.
+- *Erasing by style* removes a and b but keeps c: fit LEACE with style as the label on data where style varies and the tag is fixed (CoT-styled vs neutral text under a user tag). Check that a fresh linear probe can no longer read style. Risk: if the tag-only channel also responds to style, part of it is removed, erring toward H0.
+
+Plan: run projection and neutral-text LEACE first as brackets. A null after projection supports H0, and a residual signal after neutral-text LEACE counts against it. Erase by style only when the two disagree. LEACE is linear, so the MLP probe is still needed.
+
 **E2: does residual tag signal predict attack success? (core)**
 
 1. Score each attack attempt on residual tag signal and on the paper's CoTness measure, then test whether the tag signal adds predictive power, within each style condition.

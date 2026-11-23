@@ -180,6 +180,46 @@ The goal is to find out whether any tag information exists outside the direction
 
 Right after the tag token, tag information leaks in trivially through attention. The real question is whether it persists deep into the forged reasoning, many tokens later.
 
+### How can E1 tell perceived role from tag-only information?
+
+Within a matched pair the text, and so the style, is identical. Any difference between the two copies' activations must come from the tag. So E1 never has to separate style from tag. It asks *where* the tag's effect lives.
+
+The tag can reach the activations through two kinds of channel:
+
+- **Shared channel (the perceived-role directions).** Tag and style both feed it. Under conflict style dominates, but the tag still nudges it a little, so the two copies differ slightly here.
+- **Tag-only channel.** Responds to the tag and ignores style. H0 says it doesn't exist; H1 and H2 say it does.
+
+E1 has to erase the whole shared channel and keep any tag-only channel. A residual probe above control then means a tag-only channel exists.
+
+### Explain the erasure with a three-number toy example
+
+Extend the toy example to three numbers, (a, b, c):
+
+| Number | What it is | On neutral text | Under conflict (same text, user vs think tag) |
+| --- | --- | --- | --- |
+| a | Shared channel; the perceived-role probe reads it | Tracks the role | Follows style, with a small tag nudge |
+| b | Shared channel, correlated with a; the probe barely uses it | Tracks the role | Follows style, with a small tag nudge |
+| c | Tag-only channel (exists only under H1 or H2) | Tracks the role, because tag and role always agree here | Tracks the tag |
+
+Three ways to erase, and what each does:
+
+- **Project out the probe's direction.** This removes a only. The original probe reads chance, but b still carries the tag's nudge. A residual probe can then beat control even under H0: a false positive.
+- **LEACE fit on neutral text.** This removes all linear role information on neutral text. But c tracks the role there too, so it goes as well. The residual probe reads chance even under H1 or H2: a false negative.
+- **What's needed** removes a and b but keeps c. The only thing that tells b from c is behavior under conflict: b follows style, c follows the tag. So the shared channel has to be found by its sensitivity to style, not by role on neutral text alone.
+
+### What is LEACE?
+
+LEACE (LEAst-squares Concept Erasure, Belrose et al.) is a closed-form linear erasure. Given activations and a label, it removes the label so that no linear classifier beats chance, while changing the activations as little as possible. It accounts for how dimensions co-vary, so in the toy it catches b, not just a.
+
+It is still linear. A nonlinear probe can read what it leaves, which is why E1 also reports an MLP probe. In [Fel et al.](https://arxiv.org/abs/2611.07071), a refitted linear probe fell to 0.59 after LEACE while a nonlinear probe stayed above 0.98.
+
+### So how will E1 erase the shared channel?
+
+It isn't settled; it's a design question to raise early. Two complementary approaches:
+
+1. **Bracket the answer with both easy erasures.** Projection errs toward false positives and neutral-text LEACE toward false negatives. So a null after projection is strong evidence for H0, and a residual signal after neutral-text LEACE is strong evidence against it. Only "positive after projection, null after LEACE" stays ambiguous.
+2. **For that ambiguous case, erase by style.** Fit LEACE on data where style varies and the tag is fixed, such as CoT-styled vs neutral text under a user tag, with style as the label. That removes a and b (they follow style) and keeps c. The check: a fresh linear probe can no longer read style. The risk: if the tag-only channel also responds to style, some of it goes too, which errs toward H0.
+
 ### E2: does the leftover tag signal predict which attacks succeed?
 
 Score each of the 626 attempts two ways: on the leftover tag signal from E1, and on the paper's CoTness. Then test whether the tag signal adds predictive power *within* each style condition (styled forgeries only, then destyled only). Comparing within a condition matters because destyling moves both scores at once. E2 is correlational, so it can't say whether the model uses the signal.
