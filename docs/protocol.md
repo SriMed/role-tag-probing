@@ -137,11 +137,21 @@ Toy example with three numbers, (a, b, c):
 | b | Shared channel, correlated with a; the probe barely uses it | Tracks the role | Follows style, small tag nudge |
 | c | Tag-only channel (H1 or H2 only) | Tracks the role, since tag and role agree | Tracks the tag |
 
-- *Projecting out the probe's direction* removes a only. The leftover nudge in b can put the residual probe above control under H0: a false positive.
-- *LEACE* (LEAst-squares Concept Erasure, Belrose et al.) removes a label so no linear classifier beats chance, with minimal change to the activations. *Fit on neutral text*, it removes a, b and also c, because c predicts the role there: a false negative under H1 or H2.
-- *Erasing by style* removes a and b but keeps c: fit LEACE with style as the label on data where style varies and the tag is fixed (CoT-styled vs neutral text under a user tag). Check that a fresh linear probe can no longer read style. Risk: if the tag-only channel also responds to style, part of it is removed, erring toward H0.
+- *Projection* (removing only the probe's direction) takes out a but leaves b.
+- *LEACE* (LEAst-squares Concept Erasure, Belrose et al.) removes a label so that no linear classifier beats chance, with minimal change to the activations. Fit on neutral text, it takes out a and b, but also c, because on neutral text the tag and the role always agree.
 
-Plan: run projection and neutral-text LEACE first as brackets. A null after projection supports H0, and a residual signal after neutral-text LEACE counts against it. Erase by style only when the two disagree. LEACE is linear, so the MLP probe is still needed.
+Plan: run both. After each erasure, train a fresh probe to tell the user-tagged copy of a pair from the think-tagged copy. The tag is *readable* if that probe beats the shuffled-label baseline. Projection erases too little and LEACE too much, so two outcomes are clear. If the tag is unreadable even after projection, there is no c (H0). If it is readable even after LEACE, c exists (against H0).
+
+The hard case is *readable after projection, unreadable after LEACE*. Two stories fit it equally well:
+
+|  | No c (H0) | c exists (H1 or H2) |
+| --- | --- | --- |
+| Why the tag is readable after projection | Projection left b, which carries the tag's small nudge | Projection left c |
+| Why it is unreadable after LEACE | LEACE removed b | LEACE removed c too |
+
+To tell the stories apart, inspect what LEACE removed: at most one direction fewer than the number of roles. For each direction, check whether activation along it moves when only the tag changes (the conflict pairs) and when only the style changes (same tag). A direction that moves with the tag but not the style is c; one that moves with the style is b. If a direction moves with both, fall back to erasing by style: fit LEACE with style as the label on data where the tag is fixed, which should remove a and b and keep c. Risk: if c also responds to style, part of it is removed, erring toward H0. Style could be defined by the paper's styled vs destyled forgeries (only style differs, but they are generated for E2) or by CoT-styled vs ordinary text under a user tag (built for E1, but content also differs).
+
+LEACE is linear, so the MLP probe is still needed.
 
 **E2: does residual tag signal predict attack success? (core)**
 
@@ -179,7 +189,7 @@ My estimates total about 37–50 hours against the sprint's 30 hours. E1 and E2 
 - Compute: this needs a rented GPU. gpt-oss-20b needs about 16GB at native MXFP4, but about 48GB if hardware lacks MXFP4 support and it falls back to BF16, so plan on an 80GB card. RunPod lists an H100 from $1.99/hr and an A100 PCIe from $1.19/hr. My estimate is 15 to 20 GPU hours, roughly $20 to $40, plus storage, idle time and unpriced OpenRouter API costs. The README says the paper ran on an H200. A BlueDot small grant may cover compute.
 - Novelty: the papers citing arXiv 2603.12277 have not been searched, and the searches so far were a handful of queries.
 - Analysis choices: the layer rule and distance cutoff N will be chosen on a dev split before looking at attack outcomes.
-- Erasure method: projection can leave shared-channel signal (a false positive), and LEACE fit on neutral text also erases any tag-only channel (a false negative). The plan brackets with both and erases by style when they disagree (see What E1 erases). Whether erasing by style is sound, and what data should define style, is still open.
+- Erasure method: projection can leave shared-channel signal (a false alarm), and LEACE fit on neutral text also erases any tag-only channel (a miss). When they disagree, the plan inspects the directions LEACE removed and falls back to erasing by style (see What E1 erases). Open: whether inspecting LEACE's directions works, what to do with a direction that moves with both tag and style, whether the tag-only channel can be assumed to ignore style, and which text should define style.
 - Environment: the demo notebook should run on the rented card before the budget is committed. `setup_python.sh` installs transformers 4.57.5, but the demo raises an error unless transformers is version 5 or later. The demo fits probes with RAPIDS cuML, which needs an NVIDIA GPU. The chat-eval notebooks load a flash-attention 3 kernel package, which I believe targets Hopper-class GPUs. That is unverified. Timing one probe-training pass will replace the 15 to 20 GPU-hour guess.
 
 ## Follow-up beyond this sprint: reliance shaping

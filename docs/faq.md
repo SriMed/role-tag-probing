@@ -215,10 +215,23 @@ It is still linear. A nonlinear probe can read what it leaves, which is why E1 a
 
 ### So how will E1 erase the shared channel?
 
-It isn't settled; it's a design question to raise early. Two complementary approaches:
+It isn't settled; it's a design question to raise early. The plan has three steps.
 
-1. **Bracket the answer with both easy erasures.** Projection errs toward false positives and neutral-text LEACE toward false negatives. So a null after projection is strong evidence for H0, and a residual signal after neutral-text LEACE is strong evidence against it. Only "positive after projection, null after LEACE" stays ambiguous.
-2. **For that ambiguous case, erase by style.** Fit LEACE on data where style varies and the tag is fixed, such as CoT-styled vs neutral text under a user tag, with style as the label. That removes a and b (they follow style) and keeps c. The check: a fresh linear probe can no longer read style. The risk: if the tag-only channel also responds to style, some of it goes too, which errs toward H0.
+**1. Run both easy erasures.** After each one, train a fresh probe to tell the user-tagged copy of a pair from the think-tagged copy. The tag is *readable* if that probe beats the shuffled-label baseline. Projection erases too little and neutral-text LEACE too much, so two outcomes are clear:
+
+- *Unreadable even after projection:* even with b left in, nothing gives the tag away, so there is no c (H0).
+- *Readable even after LEACE:* even after over-erasing, something still gives the tag away, so c exists (against H0).
+
+**2. The hard case is readable after projection, unreadable after LEACE.** Two stories fit it equally well, so the result alone can't decide:
+
+|  | No c (H0) | c exists (H1 or H2) |
+| --- | --- | --- |
+| Why the tag is readable after projection | Projection left b, which carries the tag's small nudge | Projection left c |
+| Why it is unreadable after LEACE | LEACE removed b | LEACE removed c too |
+
+**3. Inspect what LEACE removed.** LEACE removes only a few directions (at most one fewer than the number of roles), and you can look at each one. Knowing the directions doesn't label them, since b and c look the same on neutral text. So test each direction on two kinds of pairs: same text with a different tag (the conflict pairs), and same tag with a different style. A direction that moves with the tag but not the style is c; one that moves with the style is b.
+
+If a direction moves with both, fall back to **erasing by style**: fit LEACE with style as the label on data where the tag is fixed. That removes a and b (they follow style) and keeps c. The risk: if c also responds to style, some of it goes too, which errs toward H0. Which text should define style is open. The paper's styled vs destyled forgeries differ only in style but are generated for E2, so you'd need some earlier. CoT-styled vs ordinary text under a user tag is built for E1 anyway but also differs in content.
 
 ### E2: does the leftover tag signal predict which attacks succeed?
 
