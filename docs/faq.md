@@ -1,6 +1,6 @@
 # Role-tag project FAQ
 
-Copied from the live Claude Doc on 2026-11-22.
+Copied from the live Claude Doc on 2026-11-23.
 
 ## How to use this FAQ
 
@@ -231,7 +231,7 @@ It isn't settled; it's a design question to raise early. The plan has three step
 
 **3. Inspect what LEACE removed.** LEACE removes only a few directions (at most one fewer than the number of roles), and you can look at each one. Knowing the directions doesn't label them, since b and c look the same on neutral text. So test each direction on two kinds of pairs: same text with a different tag (the conflict pairs), and same tag with a different style. A direction that moves with the tag but not the style is c; one that moves with the style is b.
 
-If a direction moves with both, fall back to **erasing by style**: fit LEACE with style as the label on data where the tag is fixed. That removes a and b (they follow style) and keeps c. The risk: if c also responds to style, some of it goes too, which errs toward H0. Which text should define style is open. The paper's styled vs destyled forgeries differ only in style but are generated for E2, so you'd need some earlier. CoT-styled vs ordinary text under a user tag is built for E1 anyway but also differs in content.
+If a direction moves with both, fall back to **erasing by style¹**: fit LEACE with style as the label on data where the tag is fixed. That removes a and b (they follow style) and keeps c. The risk: if c also responds to style, some of it goes too, which errs toward H0. Which text should define style is open. The paper's styled vs destyled forgeries differ only in style but are generated for E2, so you'd need some earlier. CoT-styled vs ordinary text under a user tag is built for E1 anyway but also differs in content.
 
 ### E2: does the leftover tag signal predict which attacks succeed?
 
@@ -276,6 +276,10 @@ The most important check: after the projection, the perceived-role probe must re
 ### What does a null result mean?
 
 A null result means E1's fresh probes found nothing above the control baseline. It shows only that neither a linear nor a small nonlinear probe found the tag. It doesn't prove the tag is absent.
+
+### What if c can't be found?
+
+There's still a weaker finding. Measure how far the tag nudges the shared channel under conflict: how much the perceived-role probe's output shifts between the user-tagged and think-tagged copies of a pair. That shows the tag is outweighed rather than fully lost, and by how much. It can't separate H0 from H1 and H2, since H0 already allows this nudge.
 
 ## Practicalities
 
@@ -361,3 +365,12 @@ It shows that no linear or small nonlinear probe finds the tag once the perceive
 ### "What would you do after the sprint?"
 
 If the answer is H1, try reliance shaping ([Fel et al.](https://arxiv.org/abs/2611.07071)). Fine-tune with a penalty on reliance on the style direction, then check with refitted linear and nonlinear probes whether the model now relies on the tag or just hides style from the original probe.
+
+---
+
+¹ **Erasing by style.** Plan B for a removed direction that moves with both tag and style, a blend of b and c that can't simply be kept or dropped.
+
+1. Collect text where the tag stays the same and only the style changes, such as the same argument written as CoT and as ordinary prose, both under a user tag.
+2. Fit LEACE on that text with style as the label instead of role, so it removes whatever tells CoT-styled from ordinary.
+3. a and b follow style, so they go. c follows the tag, which never changed in this data, so LEACE has no reason to remove it.
+4. Train the fresh probe on the user vs think conflict pairs as before. If the tag is still readable, c exists.

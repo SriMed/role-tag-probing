@@ -1,6 +1,6 @@
 # Is the role tag lost, or outweighed? A BlueDot project proposal
 
-Copied from the live Claude Doc on 2026-11-22.
+Copied from the live Claude Doc on 2026-11-23.
 
 ## Quick hits
 
@@ -110,6 +110,8 @@ These are the main ways the design could mislead, and how each is handled.
 | Attacks fall only as capability falls | Generic damage, not a defense. |
 | Target check fails | Unresolved. Not evidence for any hypothesis. |
 
+**A weaker finding if c is out of reach.** I can still measure how far the tag nudges the shared channel under conflict: how much the perceived-role probe's output shifts between the user-tagged and think-tagged copies of a pair. That shows the tag is outweighed rather than fully lost, and by how much. It can't separate H0 from H1 and H2, since H0 already allows this nudge.
+
 ## Run instructions
 
 **Models and access.** gpt-oss-20b with open-weight access to hidden states at every layer. Memory fit is unverified (see Risks and open questions).
@@ -149,7 +151,7 @@ The hard case is *readable after projection, unreadable after LEACE*. Two storie
 | Why the tag is readable after projection | Projection left b, which carries the tag's small nudge | Projection left c |
 | Why it is unreadable after LEACE | LEACE removed b | LEACE removed c too |
 
-To tell the stories apart, inspect what LEACE removed: at most one direction fewer than the number of roles. For each direction, check whether activation along it moves when only the tag changes (the conflict pairs) and when only the style changes (same tag). A direction that moves with the tag but not the style is c; one that moves with the style is b. If a direction moves with both, fall back to erasing by style: fit LEACE with style as the label on data where the tag is fixed, which should remove a and b and keep c. Risk: if c also responds to style, part of it is removed, erring toward H0. Style could be defined by the paper's styled vs destyled forgeries (only style differs, but they are generated for E2) or by CoT-styled vs ordinary text under a user tag (built for E1, but content also differs).
+To tell the stories apart, inspect what LEACE removed: at most one direction fewer than the number of roles. For each direction, check whether activation along it moves when only the tag changes (the conflict pairs) and when only the style changes (same tag). A direction that moves with the tag but not the style is c; one that moves with the style is b. If a direction moves with both, fall back to erasing by style¹: fit LEACE with style as the label on data where the tag is fixed, which should remove a and b and keep c. Risk: if c also responds to style, part of it is removed, erring toward H0. Style could be defined by the paper's styled vs destyled forgeries (only style differs, but they are generated for E2) or by CoT-styled vs ordinary text under a user tag (built for E1, but content also differs).
 
 LEACE is linear, so the MLP probe is still needed.
 
@@ -215,3 +217,12 @@ This only applies if the diagnosis comes out as H1, where the tag signal exists 
 - [DRIP (Liu et al., arXiv 2511.00447)](https://arxiv.org/abs/2511.00447v2)
 - [Stronger Enforcement of Instruction Hierarchy via Augmented Intermediate Representations (Kariyappa and Suh, arXiv 2505.18907)](https://arxiv.org/abs/2505.18907)
 - Cloned repo: role-confusion/prompt-injection-as-role-confusion (README, `.gitignore`, `utils/probes.py`, probe config, demo and chat-eval notebooks)
+
+---
+
+¹ **Erasing by style.** Plan B for a removed direction that moves with both tag and style, a blend of b and c that can't simply be kept or dropped.
+
+1. Collect text where the tag stays the same and only the style changes, such as the same argument written as CoT and as ordinary prose, both under a user tag.
+2. Fit LEACE on that text with style as the label instead of role, so it removes whatever tells CoT-styled from ordinary.
+3. a and b follow style, so they go. c follows the tag, which never changed in this data, so LEACE has no reason to remove it.
+4. Train the fresh probe on the user vs think conflict pairs as before. If the tag is still readable, c exists.
