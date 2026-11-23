@@ -162,7 +162,7 @@ Plan: run projection and neutral-text LEACE first as brackets. A null after proj
 
 ## 30-hour plan
 
-My estimates total about 37–50 hours against the sprint's [30 hours](https://bluedot.org/courses/technical-ai-safety-project). E1 and E2 are the core and E3 is the stretch; all three stay in scope for now.
+My estimates total about 37–50 hours against the sprint's 30 hours. E1 and E2 are the core and E3 is the stretch; all three stay in scope for now.
 
 1. **Stage 0, about 5–8 hours: reproduce the perceived-role probes.** Run the demo on gpt-oss-20b; most of the time is environment setup (the transformers version clash, RAPIDS cuML). *Gate:* probes separate tags on held-out neutral text. If not, stop and diagnose before anything else.
 2. **Stage 1, about 10–14 hours: E1.** Build matched pairs, run the projection, train the residual probe with controls. *Gate:* positive control passes and the perceived-role probe is at chance after projection. If the gate fails, fix the erasure step before reading any result. The upper end allows for switching to LEACE.
