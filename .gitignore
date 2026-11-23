@@ -1,0 +1,15 @@
+# Data and run outputs (regenerable)
+data/
+outputs/
+*.pt
+*.safetensors
+*.npy
+
+# Secrets
+.env
+
+# Caches
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store

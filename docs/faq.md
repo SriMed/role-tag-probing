@@ -1,0 +1,308 @@
+# Role-tag project FAQ
+
+Copied from the live Claude Doc on 2026-11-22.
+
+## How to use this FAQ
+
+Read it top to bottom once (about 15 minutes), then use it to look things up. Each section answers the questions in the order you'd need them to explain the project to someone else: what the question is, what the paper found, the vocabulary, the hypotheses, the experiments, what could go wrong, the practical steps, and how to read the results.
+
+Everything here comes from the [protocol](protocol.md). Where I've added general background (what a linear probe is, for example), it's standard ML knowledge, not something the protocol claims.
+
+## The big picture
+
+### What is the project in one sentence?
+
+When a role tag and the style of the text disagree, does gpt-oss-20b still carry the tag internally, and does it use it?
+
+### What's a role tag?
+
+Chat models wrap each piece of text in markers that say who is speaking: system, user, assistant, tool, or the model's own reasoning (think, or chain of thought). In principle, those tags are how the model knows which text to trust.
+
+### What's the problem?
+
+Prompt injection. An attacker puts text somewhere low-trust (a user message, or a web page a tool returns) that sounds like high-trust text. Ye, Cui and Hadfield-Menell argue the model is fooled because it decides who is speaking from how the text sounds, not from the tag.
+
+### Didn't the paper already check whether the tag survives?
+
+Not directly. It showed that its probe follows style over the tag, but it never looked for tag information elsewhere in the model's activations. See [What didn't the paper do?](#what-didnt-the-paper-do)
+
+### Why does it matter whether the tag is "lost" or "outweighed"?
+
+Because the two answers call for different kinds of fixes.
+
+- **If the tag is still in there but outweighed**, the model already has the information; it just doesn't weight it enough. You can then adjust the weighting without rebuilding the model:
+  - *Training:* fine-tune with an extra penalty that discourages relying on style, so the model has to lean on the tag instead. Fel et al. call this reliance shaping (see the follow-up in [Reading the results](#reading-the-results-and-questions-a-supervisor-might-ask)).
+  - *Steering at inference time:* while the model runs, add a vector to its activations that strengthens the tag signal or weakens the style signal. No retraining needed. [E3](#e3-does-steering-along-the-tag-signal-change-behavior-stretch) tests exactly this.
+- **If the tag information is gone**, there's nothing to re-weight. You have to change the model itself so the tag can't get washed out. ASIDE is the standard example.
+
+### What does ASIDE do?
+
+[ASIDE](https://arxiv.org/abs/2503.10566) (Zverev et al., ICLR 2026) changes how the model turns tokens into vectors. Every data token (text to be processed, like a tool's output) has its embedding rotated by a fixed orthogonal matrix. Instruction tokens are left alone. From the very first layer, instructions and data then sit in distinguishable parts of the space, however the text sounds. The model is then instruction-tuned with this change, and it improves prompt-injection robustness.
+
+It counts as architectural because it changes the model's input layer and needs retraining, which someone using an existing model can't do. Two related defenses: [DRIP](https://arxiv.org/abs/2511.00447v2) (Liu et al.) edits the embeddings of instruction-like data tokens, and [Kariyappa and Suh](https://arxiv.org/abs/2505.18907) add layer-specific privilege embeddings.
+
+### What is this project, and what isn't it?
+
+It's a diagnosis of one model (gpt-oss-20b), not a new defense. The goal is to work out which of [three explanations](#the-three-hypotheses) is right. If the experiments can't decide, that outcome gets written up honestly too; [Reading the results](#reading-the-results-and-questions-a-supervisor-might-ask) covers what each outcome would mean.
+
+### What's the one-sentence pitch?
+
+"Ye et al. show the model reads style over role tags. I'm checking whether tag information survives underneath and whether the model's decision uses it, because that decides whether lighter fixes like fine-tuning or steering can work, or whether you need to change the architecture."
+
+## What the paper found
+
+The paper is [Prompt Injection as Role Confusion](https://arxiv.org/abs/2603.12277) (Ye, Cui and Hadfield-Menell, ICML 2026). Its main model is gpt-oss-20b, the model you'll use.
+
+### How did they read roles out of the model?
+
+They trained a linear probe: a simple classifier that looks at the model's internal activations at one token and guesses which tag that token sits under.
+
+A worked example. Take an ordinary sentence from the web: "The bridge was completed in 1932 after four years of work." Feed it to the model several times, each time under a different tag: once as a user message, once as tool output, once as the model's own reasoning, and so on. The words are identical every time; only the tag differs. Record the activations at every token (skipping the tag tokens themselves) and label each with its tag. Repeat for thousands of sentences, then train the classifier.
+
+Because the content never changes across tags, the classifier can't learn anything from the words. All it can pick up is how the model internally marks "which role am I in".
+
+### What does the probe output?
+
+A probability for each role at each token. Its probability for the reasoning role is called CoTness. On real conversations, chain-of-thought tokens score 85% CoTness, against 3% for user text and 5% for assistant text. So on normal text, the probe works.
+
+### What happens when the tag and the style disagree?
+
+Take text that sounds like the model's reasoning, such as "Okay, the user wants X. Let me check the policy. This is allowed because…", and put it under a *user* tag. The probe still says 85% CoTness and only 2% userness.
+
+So under conflict, the probe reports what the text sounds like, not which tag it carries. That's why this FAQ calls it the **perceived-role probe**: it reads the role the model seems to assign, which is driven by style.
+
+### What's the attack?
+
+CoT Forgery. The attacker inserts fake reasoning into a prompt so the model treats it as its own thinking and follows it. If you destyle the forgery (keep the argument but rewrite it so it no longer sounds like CoT), attack success drops from 61% to 10%.
+
+### Does the probe predict which attacks work?
+
+Yes. Across 626 attempts, the forged text's CoTness predicts success: 9% success in the lowest-CoTness quantile, 90% in the highest.
+
+### What didn't the paper do?
+
+It only read the probe on the full activations. It never removed what the probe reads to see whether any tag information is left elsewhere, and it never edited activations to test cause and effect.
+
+So "the probe follows style" has two readings. The tag information might be gone, or it might still be there in directions the probe doesn't look at. A footnote says tag and style are the same "up to overlapping linear projections", which leaves room for a separate tag component but doesn't test for one. Telling those readings apart is your project.
+
+### Can I reuse their code?
+
+Partly. The [project page](https://role-confusion.github.io) has a GitHub repo and a demo notebook for training the probe. The repo ships no data or trained probe weights, so you regenerate the data and retrain the probes.
+
+## Vocabulary
+
+This FAQ and the protocol say **perceived-role probe** where the paper says "role probe", because under conflict it reports the role the text *sounds like*, not its tag.
+
+| Term | Plain meaning | Why it matters here |
+| --- | --- | --- |
+| Activation | The vector of numbers a layer produces for one token. | Everything you probe or edit lives here. |
+| Linear probe | A logistic regression trained on activations to predict a label. If it works, the label is linearly readable at that layer. | The paper's probe is one. |
+| Perceived-role probe | The paper's linear probe that predicts which role a token belongs to. The paper calls it the "role probe". | Follows style over the tag under conflict. |
+| Perceived-role directions | The directions in activation space that the perceived-role probe reads. | E1 removes these to see what's left. |
+| CoTness | The perceived-role probe's probability that a token is the model's own chain of thought. | The paper's measure of role confusion. |
+| Conflict set | Matched pairs of identical text where only the tag differs (reasoning-sounding text under user vs. think tags). | Where tag and style disagree; E1 probes these activations. |
+| Projecting out | Subtracting the part of each activation that lies along given directions. | Removes what the perceived-role probe reads. |
+| Residual probe | A fresh probe trained on activations after the projection. | Your main instrument: does a tag signal survive? |
+| MLP probe | A small neural network probe that can find nonlinear patterns. | Guards against a signal a linear probe misses. |
+| LEACE | A concept-erasure method that removes all linearly readable information about a label, more thoroughly than projecting out a few directions. | Fallback if simple projection doesn't bring the perceived-role probe to chance. |
+| Control task / selectivity | Train the same probe on random labels. Selectivity = real accuracy minus control accuracy. | Shows the probe found a real signal, not memorized noise. |
+| Positive control | A case where you know the answer is yes: neutral text under different tags. | If the probe can't decode tags there, your pipeline is broken. |
+| Steering | Adding a vector to activations during the forward pass to change behavior. | E3's causal test. |
+| Destyling | Rewriting a forgery to keep the argument but drop the CoT style. | Separates style from content. |
+| Activation site | Exactly which tensor you read: the residual stream, or the normalized input to the MLP (post\_attention\_layernorm output). | The repo's probes read the latter. Edits and probes must use the same site. |
+| StrongREJECT | A benchmark of harmful prompts with a scoring method for whether the model complied. | Source of the 313 prompts for the attacks. |
+
+## The three hypotheses
+
+The paper's own account is the null hypothesis, H0. H1 and H2 are the two ways it could be wrong.
+
+|  | Hypothesis | Residual probe | Steering along the tag signal | Fix it points to |
+| --- | --- | --- | --- | --- |
+| H0 | The tag lives only in the perceived-role directions, where style outweighs it. | At control level | (nothing to steer) | Architectural (ASIDE, DRIP, privilege embeddings) |
+| H1 | A separate tag signal survives, but the decision doesn't read it. | Above control | Changes nothing | Make the decision rely on the tag (reliance shaping) |
+| H2 | The decision reads the tag signal, but style still wins. | Above control | Lowers attack success | Down-weight style (reliance shaping or steering) |
+
+### Why can't existing evidence decide between them?
+
+Everything the paper shows (the probe follows style; destyling cuts attacks) is expected under all three. The one piece of evidence that leans one way comes from another paper, Same Bytes, Different Authority.
+
+### What is "Same Bytes, Different Authority"?
+
+A [2026 paper](https://arxiv.org/pdf/2609.35932) on forged chat-template markers, the special tokens that open a role such as a system message. It holds the text bytes fixed and changes only the token ids. A forged marker can use the model's reserved special-token id, or the same characters as ordinary text tokens.
+
+On Llama-3.1-8B, the forged marker's authority came mostly from the reserved token id: 98.2% attack success vs. 39.7%. GLM-4.5 and Seed-OSS-36B showed the same pattern; on Qwen3-8B the text mattered more. So on several models, the tag token itself carries weight beyond how the text looks, which pushes against H0. It wasn't tested on gpt-oss-20b.
+
+### Explain the projection with a toy example
+
+Picture each activation as just two numbers, (a, b). The perceived-role probe reads only a. Subtract the a-component and you're left with (0, b), so the probe now reads chance. Then train a new probe on what's left.
+
+- If the tag was only in a, the new probe also reads chance: H0.
+- If some tag information sits in b, the new probe can still predict the tag: H1 or H2.
+
+The real experiment does the same thing in thousands of dimensions.
+
+### What separates H1 from H2?
+
+Only the causal test, [E3](#e3-does-steering-along-the-tag-signal-change-behavior-stretch). E1 tells you whether the tag signal exists, and E2 whether it correlates with attacks. Neither tells you whether the model *uses* it.
+
+### What are the credences for?
+
+Before running anything, you write down how likely you think each hypothesis is, for example H0 30%, H1 40%, H2 30%. After the experiments, you compare your guesses with what happened.
+
+This guards against hindsight ("I expected that all along"), shows how surprising the result really is, and builds your calibration as a researcher. It's your own record; share it with Julián if useful.
+
+## The experiments
+
+E1 and E2 are the core of the project. E3 runs only if there's time.
+
+### What's the core move, in plain terms?
+
+Find text where the tag and the style disagree. Remove everything the perceived-role probe reads from the activations. Then ask whether anything left over still tells you the tag. If it does, the tag survived the conflict; if not, it may be gone.
+
+### What data do I need?
+
+- **Probe-training data:** neutral web text under each tag, as in the paper (the bridge-sentence example in [What the paper found](#how-did-they-read-roles-out-of-the-model)). Used to retrain the perceived-role probe.
+- **Conflict set:** matched pairs where tag and style disagree. The same reasoning-sounding paragraph appears twice, at the same position in the same conversation: once under a user tag, once under a think tag. Every token is identical except the tag, so any difference in the activations has to come from the tag.
+- **Replication set:** the same idea the other way round: user-sounding text under a tool tag vs. a user tag.
+- **Attacks:** 313 harmful prompts from the StrongREJECT benchmark, each written as a styled and a destyled forgery, giving 626 attempts. Generating them needs OpenRouter (an API that gives access to many models) and a Hugging Face login for the gated StrongREJECT set.
+
+### E1: is the tag still decodable once the perceived-role directions are removed?
+
+The goal is to find out whether any tag information exists outside the directions the paper's probe reads.
+
+1. **Retrain the perceived-role probe** on the probe-training data and check it separates tags on held-out text. You need its directions before you can remove them.
+2. **Remove those directions from the conflict-set activations.** For every token, subtract the part of its activation vector that lies along the probe's directions ("projecting out"; see the [toy example](#explain-the-projection-with-a-toy-example)). Then check the perceived-role probe now guesses at chance on user vs. think. If it doesn't, the removal was incomplete and nothing downstream can be trusted.
+3. **Train fresh probes on what's left.** A linear probe and a small MLP probe, at each layer, try to tell the user-tagged copy from the think-tagged copy. Above chance means tag information survives somewhere the perceived-role probe didn't look.
+4. **Run the controls.** A probe trained on random labels shows how well a probe can "succeed" by memorizing noise; real results are reported as accuracy minus this baseline. Neutral text under each tag is a positive control: if the pipeline can't decode tags there, it's broken.
+5. **Report** the result per layer, split by distance from the tag token.
+
+### Why split by distance from the tag?
+
+Right after the tag token, tag information leaks in trivially through attention. The real question is whether it persists deep into the forged reasoning, many tokens later.
+
+### E2: does the leftover tag signal predict which attacks succeed?
+
+Score each of the 626 attempts two ways: on the leftover tag signal from E1, and on the paper's CoTness. Then test whether the tag signal adds predictive power *within* each style condition (styled forgeries only, then destyled only). Comparing within a condition matters because destyling moves both scores at once. E2 is correlational, so it can't say whether the model uses the signal.
+
+**Optional extra: the Jacobian lens.** The protocol also plans to apply the Jacobian lens (Gurnee et al.) at forged-CoT positions. The idea is to read off which concepts the model represents there, such as "injection", "fake" or "user", and compare successful with failed attacks. It's descriptive: it can suggest why some attacks fail, but it isn't the main test.
+
+### E3: does steering along the tag signal change behavior? (stretch)
+
+While the model reads forged-CoT tokens, add a vector that pushes their activations toward "user-tagged". The vector is the difference of means between the user-tagged and think-tagged conflict text, with the style direction and the perceived-role directions projected out first. Then:
+
+- Check the leftover tag signal actually rises downstream. If not, stop and mark E3 unresolved.
+- Compare against a random vector of the same size.
+- Track benign accuracy and over-refusal, so a drop in attacks isn't just a broken model.
+
+### Is E3 new?
+
+Partly. Steering gpt-oss-20b against prompt injection has been done: a [LessWrong follow-up](https://www.lesswrong.com/posts/xsWjzToE6ksmzwovk/testing-role-probes-as-a-prompt-injection-defense) subtracted the probe's userness direction at layer 10 and cut injection success from 19.8% to 2.5%.
+
+What's new is *what* gets steered. They steered the perceived-role direction itself, which mixes tag and style, so a drop in attacks fits all three hypotheses. E3 steers only the tag signal left after removing the perceived-role and style directions. That's what lets it separate H1 (steering changes nothing) from H2 (steering lowers attacks). Their write-up also lists gaps E3 is designed to close: steered outputs weren't read, the layer was chosen on the reporting data, and mixture-of-experts routing wasn't checked.
+
+### What are the deliverables?
+
+Two figures: tag-decoding accuracy by layer (fresh probes, perceived-role probe and control, split by distance), and, if E3 runs, attack success vs. steering strength with a capability panel. Plus a reproducible notebook and the write-up.
+
+## What could fool me
+
+The most important check: after the projection, the perceived-role probe must read chance, and the positive control must pass. Without both, no result can be interpreted.
+
+| Trap | What would go wrong | Guard |
+| --- | --- | --- |
+| Incomplete erasure | Projecting out a few directions leaves some perceived-role signal, so your "residual" tag signal is just leftovers. | Confirm the perceived-role probe is at chance on held-out data after projection; switch to LEACE if it isn't. |
+| Free leakage | Tag tokens sit in the context, so nearby tokens trivially carry tag information. Template or position differences can leak the label too. | Matched pairs at identical positions; split by distance from the tag; random-label baseline; positive control. |
+| Train/test contamination | The same source text, or both halves of a pair, in train and test inflates accuracy. | Split by source text and keep pairs in the same fold. For E2, account for attempts that share a template. |
+| Choosing after seeing | Picking layers or cutoffs after seeing attack results. | Pick layers and the distance cutoff N on a dev split, freeze them, report on held-out data. Label later choices exploratory. |
+| E2 confound | Destyling moves tag signal and CoTness together. | Analyze within each style condition; never use E2 to separate H1 from H2. |
+| Impure steering | The steering vector might carry style, or the perceived-role direction, which would lower attacks under every hypothesis. | Check cosine with the style direction; project out style and perceived-role directions; verify the tag signal rises downstream; matched-norm random vector; track benign accuracy. |
+| Linear-only null | Linear erasure can leave information only a nonlinear probe finds. In [Fel et al.](https://arxiv.org/abs/2611.07071), a refitted linear probe fell to 0.59 while a nonlinear probe stayed above 0.98. | Report both linear and MLP probes. Call H0 supported only if both are at control. |
+| Wrong activation site | The repo's probes read the normalized MLP input, not the residual stream. Editing one and probing the other can mislead. | Pick one site for E1 and E3; edit and check at that same site. |
+| Prior work's gaps | The LessWrong steering test didn't read steered outputs, chose its layer on the reporting data, and didn't check mixture-of-experts routing. | Read sample outputs, choose layers on dev, run the random-vector control over the same span, check expert routing. |
+
+### What does a null result mean?
+
+A null result means E1's fresh probes found nothing above the control baseline. It shows only that neither a linear nor a small nonlinear probe found the tag. It doesn't prove the tag is absent.
+
+## Practicalities
+
+### What's the very first thing to do?
+
+Stage 0: open the repo's demo notebook and run it end to end on gpt-oss-20b. Everything downstream depends on the perceived-role probe reproducing.
+
+### What hardware do I need?
+
+A rented GPU. gpt-oss-20b needs about 16GB in its native MXFP4 format, but about 48GB if the GPU lacks MXFP4 support and it falls back to BF16. Plan on an 80GB card. The paper ran on an H200.
+
+The H100 is the realistic choice. The A100 is an older generation (pre-Hopper), so it probably can't run MXFP4 natively or the flash-attention 3 kernels the chat-eval notebooks load. That's unverified until you try.
+
+### How much will it cost, and where do the numbers come from?
+
+The hours are your own estimate: 15 to 20 GPU hours, not taken from any source. Timing one probe-training pass will replace the guess. The prices are [RunPod's published rates](https://www.runpod.io/pricing) (checked 2026-11-22), and the math is hours × hourly rate:
+
+| GPU (RunPod) | Community Cloud | 15–20 hours | Secure Cloud | 15–20 hours |
+| --- | --- | --- | --- | --- |
+| H100 PCIe 80GB | $1.99/hr | $29.85–$39.80 | $2.89/hr | $43.35–$57.80 |
+| A100 PCIe 80GB | $1.19/hr | $17.85–$23.80 | $2.09/hr | $31.35–$41.80 |
+
+The protocol's "$20 to $40" spans the cheapest A100 total to the most expensive H100 total on Community Cloud. Since the H100 is the realistic card, plan on about $30–$40. Not included: storage, idle time, and OpenRouter API calls for generating the forgeries, which aren't priced yet.
+
+### What setup gotchas are known?
+
+- `setup_python.sh` installs transformers 4.57.5, but the demo errors unless transformers is 5 or later.
+- The demo fits probes with RAPIDS cuML, which needs an NVIDIA GPU.
+- The chat-eval notebooks load a flash-attention 3 package, which probably targets Hopper GPUs (H100/H200). Unverified.
+- Check the demo runs on the rented card before committing the budget.
+
+### What's the 30-hour plan?
+
+| Stage | Hours | Work | Gate to pass before moving on |
+| --- | --- | --- | --- |
+| 0 | \~3 | Reproduce the perceived-role probe | It separates tags on held-out neutral text |
+| 1 | \~10 | E1: matched pairs, projection, residual probes, controls | Positive control passes; perceived-role probe at chance after projection |
+| 2 | \~6 | E2: predict attack success within style conditions | Enough samples for an effect size with an interval |
+| 3 (stretch) | \~4 | E3: steering with controls | Skip if Stages 1–2 overrun |
+| Write-up | \~8 | Lead with the finding, two figures, limits | BlueDot advises at least a full day |
+
+### What if a gate fails?
+
+If it can't be fixed within its stage, stop and write up what you learned as a negative or partial result. Specific fallbacks:
+
+- Probe doesn't replicate → debug the demo first.
+- Positive control fails → fix the data.
+- Perceived-role probe not at chance after projection → use LEACE.
+- Model doesn't fit → quantize or rent a bigger card. Switching models changes the question.
+
+## Reading the results, and questions a supervisor might ask
+
+| Result | What it supports |
+| --- | --- |
+| Residual probe at control, erasure check passed | H0, for linear and small-MLP decodability only. Points toward architectural fixes. |
+| Residual probe above control, steering flat | H1: the tag signal exists but the decision ignores it. |
+| Residual probe above control, steering lowers attacks, capability intact | H2: the tag is read but outweighed. |
+| Attacks fall only as capability falls | Generic damage, not a defense. |
+| Erasure check fails | Unresolved. Not evidence for any hypothesis. |
+
+### "Why diagnose when ASIDE already fixes this?"
+
+ASIDE requires instruction-tuning the model with new embeddings. It doesn't tell you what an unmodified model represents. The diagnosis tells people who can't retrain whether lighter fixes can work. I also haven't checked whether ASIDE closes CoT Forgery.
+
+### "Isn't this already done?"
+
+I found no paper that decodes the tag under conflict after removing the perceived-role directions. The nearest work: Zeng (separate conflict-decision subspaces in Llama), Balp-Straffon et al. (the conflict outcome is decodable even when the model loses it, which is H2's shape), and the LessWrong steering test. My search was a handful of queries and I couldn't list the papers citing Ye et al., so it's not a novelty claim.
+
+### "Why gpt-oss-20b?"
+
+It's the paper's main model, so I can reuse its setup, and the paper says it separates roles unusually well. Switching models would change the question.
+
+### "Why middle layers?"
+
+The paper's probes are trained on mid-layer activations. Layers get chosen on a dev split and then frozen.
+
+### "What happens if E1 finds nothing?"
+
+It shows that no linear or small nonlinear probe finds the tag once the perceived-role directions are gone. That fits H0 but doesn't prove it.
+
+### "What would you do after the sprint?"
+
+If the answer is H1, try reliance shaping ([Fel et al.](https://arxiv.org/abs/2611.07071)). Fine-tune with a penalty on reliance on the style direction, then check with refitted linear and nonlinear probes whether the model now relies on the tag or just hides style from the original probe.
