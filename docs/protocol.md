@@ -4,7 +4,7 @@ Copied from the live Claude Doc on 2026-11-23.
 
 ## Quick hits
 
-- **Question.** When a role tag and the style of the text disagree, does the model still carry the tag internally, and does it use it?
+- **Question.** When a role tag and the style of the text disagree, does the model still carry the tag internally, and can that signal sway its compliance decision?
 - **Why it matters.** [Ye, Cui and Hadfield-Menell](https://arxiv.org/abs/2603.12277) argue prompt injection works because models infer who is speaking from how text sounds, not from its role tag. If the tag is still represented but ignored, training or inference-time fixes may suffice. If it is gone, the fix is architectural.
 - **Approach.** Matched pairs that differ only by tag. A probe trained after the paper's perceived-role directions are removed, with a linear and a small nonlinear version, and control baselines. A correlation with attack success. An optional steering test.
 - **Decisive check.** The perceived-role probe must read chance after the projection, and a positive control must pass. Without both, no result can be interpreted.
@@ -25,7 +25,7 @@ Chat models mark who is speaking with role tags such as user, tool and think. Ye
 
 ## Scientific case
 
-When a role tag and the style of the text disagree, does the model still carry the tag, and does it use it? The paper's own account is the null hypothesis.
+When a role tag and the style of the text disagree, does the model still carry the tag, and can that signal sway its compliance decision? The paper's own account is the null hypothesis.
 
 | Label | Hypothesis | What it predicts |
 | --- | --- | --- |

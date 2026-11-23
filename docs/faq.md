@@ -12,7 +12,7 @@ Everything here comes from the [protocol](protocol.md). Where I've added general
 
 ### What is the project in one sentence?
 
-When a role tag and the style of the text disagree, does gpt-oss-20b still carry the tag internally, and does it use it?
+When a role tag and the style of the text disagree, does gpt-oss-20b still carry the tag internally, and can that signal sway its compliance decision?
 
 ### What's a role tag?
 
