@@ -47,7 +47,7 @@ It's a diagnosis of one model (gpt-oss-20b), not a new defense. The goal is to w
 
 ### What's the one-sentence pitch?
 
-"Ye et al. show the model reads style over role tags. I'm checking whether tag information survives underneath and whether the model's decision uses it, because that decides whether lighter fixes like fine-tuning or steering can work, or whether you need to change the architecture."
+"Ye et al. show the model reads style over role tags. I'm checking whether tag information survives underneath and whether boosting it can sway the model's decision, because that decides whether lighter fixes like fine-tuning or steering can work, or whether you need to change the architecture."
 
 ## What the paper found
 
@@ -119,8 +119,8 @@ The paper's own account is the null hypothesis, H0. H1 and H2 are the two ways i
 |  | Hypothesis | Residual probe | Steering along the tag signal | Fix it points to |
 | --- | --- | --- | --- | --- |
 | H0 | The tag lives only in the perceived-role directions, where style outweighs it. | At control level | (nothing to steer) | Architectural (ASIDE, DRIP, privilege embeddings) |
-| H1 | A separate tag signal survives, but the decision doesn't read it. | Above control | Changes nothing | Make the decision rely on the tag (reliance shaping) |
-| H2 | The decision reads the tag signal, but style still wins. | Above control | Lowers attack success | Down-weight style (reliance shaping or steering) |
+| H1 | A separate tag signal survives, but boosting it doesn't sway the decision. | Above control | Changes nothing | Make the decision rely on the tag (reliance shaping) |
+| H2 | The tag signal can sway the decision, but style still wins. | Above control | Lowers attack success | Down-weight style (reliance shaping or steering) |
 
 ### Why can't existing evidence decide between them?
 
@@ -143,7 +143,7 @@ The real experiment does the same thing in thousands of dimensions.
 
 ### What separates H1 from H2?
 
-Only the causal test, [E3](#e3-does-steering-along-the-tag-signal-change-behavior-stretch). E1 tells you whether the tag signal exists, and E2 whether it correlates with attacks. Neither tells you whether the model *uses* it.
+Only [E3](#e3-does-steering-along-the-tag-signal-change-behavior-stretch), the steering test, and only partly. E1 tells you whether the tag signal exists, and E2 whether it correlates with attacks. E3 tells you whether boosting it sways the decision. None of them shows, in normal runs without any push, whether the model *uses* it.
 
 ### What are the credences for?
 
@@ -251,7 +251,7 @@ While the model reads forged-CoT tokens, add a vector that pushes their activati
 
 Partly. Steering gpt-oss-20b against prompt injection has been done: a [LessWrong follow-up](https://www.lesswrong.com/posts/xsWjzToE6ksmzwovk/testing-role-probes-as-a-prompt-injection-defense) subtracted the probe's userness direction at layer 10 and cut injection success from 19.8% to 2.5%.
 
-What's new is *what* gets steered. They steered the perceived-role direction itself, which mixes tag and style, so a drop in attacks fits all three hypotheses. E3 steers only the tag signal left after removing the perceived-role and style directions. That's what lets it separate H1 (steering changes nothing) from H2 (steering lowers attacks). Their write-up also lists gaps E3 is designed to close: steered outputs weren't read, the layer was chosen on the reporting data, and mixture-of-experts routing wasn't checked.
+What's new is *what* gets steered. They steered the perceived-role direction itself, which mixes tag and style, so a drop in attacks fits all three hypotheses. E3 steers only the tag signal left after removing the perceived-role and style directions. That's what lets it bear on H1 (steering changes nothing) versus H2 (steering lowers attacks), though a flat result is weak evidence and a drop doesn't show the model relies on the tag normally. Their write-up also lists gaps E3 is designed to close: steered outputs weren't read, the layer was chosen on the reporting data, and mixture-of-experts routing wasn't checked.
 
 ### What are the deliverables?
 

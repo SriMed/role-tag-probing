@@ -30,8 +30,8 @@ When a role tag and the style of the text disagree, does the model still carry t
 | Label | Hypothesis | What it predicts |
 | --- | --- | --- |
 | H0 | The tag lives only inside the perceived-role directions, where style outweighs it. | Once that feature is removed, no tag signal remains. |
-| H1 | A separate tag signal survives, but the compliance decision does not read it. | Residual probe above baseline. Steering along it changes nothing. |
-| H2 | The decision reads the tag signal, but style still wins. | Residual probe above baseline. Strengthening it lowers attack success. |
+| H1 | A separate tag signal survives, but boosting it doesn't sway the compliance decision. | Residual probe above baseline. Steering along it changes nothing. |
+| H2 | The tag signal can sway the decision, but style still wins. | Residual probe above baseline. Strengthening it lowers attack success. |
 
 **Toy example: removing the perceived-role directions.** Picture a model whose activation at one token is just two numbers, (a, b). Suppose the perceived-role probe reads only a, so a high a means "this looks like the tag user". Subtracting the part of the activation that lies along a leaves (0, b). The perceived-role probe now reads chance, because the one direction it uses is gone. Then train a new probe, the residual probe, on what remains. If the tag was encoded only along a, the residual probe also reads chance (H0). If some of the tag information also sits in b, the residual probe can still predict the tag, so the tag survives outside the perceived-role probe's direction (H1 or H2). The real experiment does the same thing in thousands of dimensions, with the check that the perceived-role probe reads chance after subtraction before the residual probe's result is interpreted.
 
@@ -79,8 +79,8 @@ Which fix is worth trying depends on which hypothesis holds. These pairings are 
 | Outcome | Fix family worth testing next | Example work |
 | --- | --- | --- |
 | H0: the tag is gone from every readout | Add the signal architecturally, with separate embeddings for data tokens or privilege information injected into intermediate layers. | [ASIDE](https://arxiv.org/abs/2503.10566) (requires instruction-tuning the model), [Kariyappa and Suh](https://arxiv.org/abs/2505.18907), [DRIP](https://arxiv.org/abs/2511.00447v2). |
-| H1: the tag is present but the decision ignores it | Change what the decision relies on, so that it reads the tag. | Reliance shaping, described under Follow-up at the end ([Fel et al.](https://arxiv.org/abs/2611.07071)), not yet tested on roles. |
-| H2: the tag is read but style outweighs it | Reduce the weight of style, by penalizing reliance on the style direction or by steering at inference. | Reliance shaping, and the [steering test on gpt-oss-20b](https://www.lesswrong.com/posts/xsWjzToE6ksmzwovk/testing-role-probes-as-a-prompt-injection-defense). |
+| H1: the tag is present but boosting it doesn't sway the decision | Change what the decision relies on, so that it reads the tag. | Reliance shaping, described under Follow-up at the end ([Fel et al.](https://arxiv.org/abs/2611.07071)), not yet tested on roles. |
+| H2: boosting the tag sways the decision, but style outweighs it | Reduce the weight of style, by penalizing reliance on the style direction or by steering at inference. | Reliance shaping, and the [steering test on gpt-oss-20b](https://www.lesswrong.com/posts/xsWjzToE6ksmzwovk/testing-role-probes-as-a-prompt-injection-defense). |
 
 **Why diagnose when ASIDE exists.** ASIDE is a defense for model builders. Instruction-tuning with separate data-token embeddings raised instruction-data separation and robustness on prompt-injection benchmarks without a loss in utility. It does not say what an unmodified model represents, and I have not checked whether it closes CoT Forgery. This project diagnoses gpt-oss-20b, which tells people who cannot retrain a model whether lighter fixes can work. It also tests a mechanism: if an explicit role signal helps, that fits the tag signal being weak in models without one. That last point is my inference.
 
@@ -201,7 +201,7 @@ My estimates total about 37–50 hours against the sprint's 30 hours. E1 and E2 
 
 ## Follow-up beyond this sprint: reliance shaping
 
-This only applies if the diagnosis comes out as H1, where the tag signal exists but the decision ignores it. It is out of scope for 30 hours, and [Fel et al.](https://arxiv.org/abs/2611.07071) do not apply their method to role tags.
+This only applies if the diagnosis comes out as H1, where the tag signal exists but boosting it doesn't sway the decision. It is out of scope for 30 hours, and [Fel et al.](https://arxiv.org/abs/2611.07071) do not apply their method to role tags.
 
 **What training against a representation means.** A model is normally trained on its outputs. Training against a representation adds a loss on internal activations, for example a penalty on the component along the style direction. Fel et al. call this reliance shaping: the penalty is applied along a concept direction, and the direction is recomputed periodically as the model changes. A penalty constrains only what is measured, so the model can satisfy it without dropping the concept. Fel et al. describe three routes. The concept can move to another direction, be erased from the layer, or persist nonlinearly in higher-order statistics that a linear probe or linear erasure cannot see. In one experiment, LEACE brought a refitted linear probe to 0.59 while a nonlinear probe stayed above 0.98. They therefore judge success with probes that are refitted, nonlinear or at another layer, not only the original probe. Recomputing the direction helps but is not a cure: in their toy model, refitting every 10 steps or fewer raised the nonlinear component from 0.04 to about 0.29. In the runs they evaluated, shaped concepts largely remained monitorable.
 
