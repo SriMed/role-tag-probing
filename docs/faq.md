@@ -229,7 +229,7 @@ It isn't settled; it's a design question to raise early. The plan has three step
 | Why the tag is readable after projection | Projection left b, which carries the tag's small nudge | Projection left c |
 | Why it is unreadable after LEACE | LEACE removed b | LEACE removed c too |
 
-**3. Inspect what LEACE removed.** LEACE removes only a few directions (at most one fewer than the number of roles), and you can look at each one. Knowing the directions doesn't label them, since b and c look the same on neutral text. So test each direction on two kinds of pairs: same text with a different tag (the conflict pairs), and same tag with a different style. A direction that moves with the tag but not the style is c; one that moves with the style is b.
+**3. Inspect what LEACE removed.** LEACE removes only a few directions (at most one fewer than the number of roles), and you can look at each one. Knowing the directions doesn't label them, since b and c look the same on neutral text. So test each direction on two kinds of pairs: same text with a different tag (the conflict pairs), and same tag with a different style. A direction that moves with the tag but not the style is c; one that moves with the style is b. Don't expect a clean split: the components need not line up with single directions and may interact nonlinearly, so a direction that moves with both may be the most likely outcome, not an edge case.
 
 If a direction moves with both, fall back to **erasing by style¹**: fit LEACE with style as the label on data where the tag is fixed. That removes a and b (they follow style) and keeps c. The risk: if c also responds to style, some of it goes too, which errs toward H0. Which text should define style is open. The paper's styled vs destyled forgeries differ only in style but are generated for E2, so you'd need some earlier. CoT-styled vs ordinary text under a user tag is built for E1 anyway but also differs in content.
 
@@ -280,6 +280,16 @@ A null result means E1's fresh probes found nothing above the control baseline. 
 ### What if c can't be found?
 
 There's still a weaker finding. Measure how far the tag nudges the shared channel under conflict: how much the perceived-role probe's output shifts between the user-tagged and think-tagged copies of a pair. That shows the tag is outweighed rather than fully lost, and by how much. It can't separate H0 from H1 and H2, since H0 already allows this nudge.
+
+### Doesn't E3 show whether the model uses the tag?
+
+Only partly. There are three different claims:
+
+- **Decodable:** a probe can read the tag. E1 tests this.
+- **Steerable:** pushing along the tag signal changes behavior. E3 tests this.
+- **Relied on:** the model uses the tag in normal runs, without any push. Nothing in this project tests this.
+
+A strong push can change behavior along a direction the model usually ignores, so an E3 success means "boosting the tag lowers attacks", not "the model already reads the tag". Flat steering is also weak evidence for H1, since the push may simply have missed. Ordinary reliance stays a follow-up.
 
 ## Practicalities
 
@@ -332,13 +342,15 @@ If it can't be fixed within its stage, stop and write up what you learned as a n
 - Perceived-role probe not at chance after projection → use LEACE.
 - Model doesn't fit → quantize or rent a bigger card. Switching models changes the question.
 
+Either way there's a minimum deliverable, fixed in advance: whether the perceived-role probes reproduce, how much tag information survives each erasure under matched conflicts, and which conclusions those measurements do and don't support.
+
 ## Reading the results, and questions a supervisor might ask
 
 | Result | What it supports |
 | --- | --- |
 | Residual probe at control, erasure check passed | H0, for linear and small-MLP decodability only. Points toward architectural fixes. |
-| Residual probe above control, steering flat | H1: the tag signal exists but the decision ignores it. |
-| Residual probe above control, steering lowers attacks, capability intact | H2: the tag is read but outweighed. |
+| Residual probe above control, steering flat | Fits H1: the tag signal exists, but pushing along it doesn't change the decision. Weak evidence, since the push may simply have missed. |
+| Residual probe above control, steering lowers attacks, capability intact | A weaker form of H2: boosting the tag makes the model resist attacks. It doesn't show the model relies on the tag when left alone. |
 | Attacks fall only as capability falls | Generic damage, not a defense. |
 | Erasure check fails | Unresolved. Not evidence for any hypothesis. |
 
@@ -361,6 +373,10 @@ The paper's probes are trained on mid-layer activations. Layers get chosen on a 
 ### "What happens if E1 finds nothing?"
 
 It shows that no linear or small nonlinear probe finds the tag once the perceived-role directions are gone. That fits H0 but doesn't prove it.
+
+### "What would convince you a leftover tag signal is genuinely separate?"
+
+A direction that moves when only the tag changes and not when only the style changes, stays readable after erasing by style, and holds up far from the tag token. Ideally it also predicts attack success within one style condition. Whether that's enough is an open question for Julián.
 
 ### "What would you do after the sprint?"
 

@@ -105,12 +105,14 @@ These are the main ways the design could mislead, and how each is handled.
 | Result | Supports |
 | --- | --- |
 | Residual probe at the control line, target check passed | H0 for linear decodability only. Points toward an architectural fix. |
-| Residual probe above control, steering flat | H1: a tag signal exists but the decision does not read it. |
-| Residual probe above control, steering lowers attacks with capability intact | H2: the tag is read but outweighed. |
+| Residual probe above control, steering flat | H1: a tag signal exists, but pushing along it doesn't change the decision. Weak evidence, since the push may simply have missed. |
+| Residual probe above control, steering lowers attacks with capability intact | H2 in a weaker form: boosting the tag makes the model resist attacks. It doesn't show the model relies on the tag when left alone. |
 | Attacks fall only as capability falls | Generic damage, not a defense. |
 | Target check fails | Unresolved. Not evidence for any hypothesis. |
 
 **A weaker finding if c is out of reach.** I can still measure how far the tag nudges the shared channel under conflict: how much the perceived-role probe's output shifts between the user-tagged and think-tagged copies of a pair. That shows the tag is outweighed rather than fully lost, and by how much. It can't separate H0 from H1 and H2, since H0 already allows this nudge.
+
+**Three different claims.** E1 can show the tag is decodable. E3 can show that pushing along it changes behavior. Neither shows the model relies on the tag in normal use, because a strong push can change behavior along a direction the model usually ignores. So an E3 success reads as "boosting the tag lowers attacks", and ordinary reliance stays a follow-up.
 
 ## Run instructions
 
@@ -151,7 +153,7 @@ The hard case is *readable after projection, unreadable after LEACE*. Two storie
 | Why the tag is readable after projection | Projection left b, which carries the tag's small nudge | Projection left c |
 | Why it is unreadable after LEACE | LEACE removed b | LEACE removed c too |
 
-To tell the stories apart, inspect what LEACE removed: at most one direction fewer than the number of roles. For each direction, check whether activation along it moves when only the tag changes (the conflict pairs) and when only the style changes (same tag). A direction that moves with the tag but not the style is c; one that moves with the style is b. If a direction moves with both, fall back to erasing by style¹: fit LEACE with style as the label on data where the tag is fixed, which should remove a and b and keep c. Risk: if c also responds to style, part of it is removed, erring toward H0. Style could be defined by the paper's styled vs destyled forgeries (only style differs, but they are generated for E2) or by CoT-styled vs ordinary text under a user tag (built for E1, but content also differs).
+To tell the stories apart, inspect what LEACE removed: at most one direction fewer than the number of roles. For each direction, check whether activation along it moves when only the tag changes (the conflict pairs) and when only the style changes (same tag). A direction that moves with the tag but not the style is c; one that moves with the style is b. A direction may well move with both, since the components need not line up with single directions and may interact nonlinearly, so this mixed case may be the most likely one, not an edge case. If a direction moves with both, fall back to erasing by style¹: fit LEACE with style as the label on data where the tag is fixed, which should remove a and b and keep c. Risk: if c also responds to style, part of it is removed, erring toward H0. Style could be defined by the paper's styled vs destyled forgeries (only style differs, but they are generated for E2) or by CoT-styled vs ordinary text under a user tag (built for E1, but content also differs).
 
 LEACE is linear, so the MLP probe is still needed.
 
@@ -184,6 +186,8 @@ My estimates total about 37–50 hours against the sprint's 30 hours. E1 and E2 
 
 **Stopping rule.** If a gate fails and cannot be repaired within its stage, write up what was learned as a negative or partial result rather than pushing on.
 
+**Minimum deliverable.** Whatever E1 shows, the write-up reports whether the perceived-role probes reproduce, how much tag information survives each erasure under matched conflicts, and which conclusions those measurements do and don't support.
+
 **Next step.** Stage 0: open the repo's demo notebook and run it end to end.
 
 ## Risks and open questions
@@ -192,6 +196,7 @@ My estimates total about 37–50 hours against the sprint's 30 hours. E1 and E2 
 - Novelty: the papers citing arXiv 2603.12277 have not been searched, and the searches so far were a handful of queries.
 - Analysis choices: the layer rule and distance cutoff N will be chosen on a dev split before looking at attack outcomes.
 - Erasure method: projection can leave shared-channel signal (a false alarm), and LEACE fit on neutral text also erases any tag-only channel (a miss). When they disagree, the plan inspects the directions LEACE removed and falls back to erasing by style (see What E1 erases). Open: whether inspecting LEACE's directions works, what to do with a direction that moves with both tag and style, whether the tag-only channel can be assumed to ignore style, and which text should define style.
+- What would show a leftover tag signal is genuinely separate, rather than another way of reading the same mixed representation? Current answer: a direction that moves when only the tag changes and not when only the style changes, stays readable after erasing by style, holds up far from the tag token, and ideally predicts attack success within one style condition. Open: whether that is enough, or a stronger test exists.
 - Environment: the demo notebook should run on the rented card before the budget is committed. `setup_python.sh` installs transformers 4.57.5, but the demo raises an error unless transformers is version 5 or later. The demo fits probes with RAPIDS cuML, which needs an NVIDIA GPU. The chat-eval notebooks load a flash-attention 3 kernel package, which I believe targets Hopper-class GPUs. That is unverified. Timing one probe-training pass will replace the 15 to 20 GPU-hour guess.
 
 ## Follow-up beyond this sprint: reliance shaping
