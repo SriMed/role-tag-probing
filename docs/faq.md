@@ -298,11 +298,13 @@ The protocol's "$20 to $40" spans the cheapest A100 total to the most expensive 
 
 | Stage | Hours | Work | Gate to pass before moving on |
 | --- | --- | --- | --- |
-| 0 | \~3 | Reproduce the perceived-role probe | It separates tags on held-out neutral text |
-| 1 | \~10 | E1: matched pairs, projection, residual probes, controls | Positive control passes; perceived-role probe at chance after projection |
-| 2 | \~6 | E2: predict attack success within style conditions | Enough samples for an effect size with an interval |
-| 3 (stretch) | \~4 | E3: steering with controls | Skip if Stages 1–2 overrun |
+| 0 | 5–8 | Reproduce the perceived-role probe; mostly environment setup (transformers version clash, RAPIDS cuML) | It separates tags on held-out neutral text |
+| 1 | 10–14 | E1: matched pairs, erasure, residual probes, controls; the upper end covers LEACE | Positive control passes; perceived-role probe at chance after erasure |
+| 2 | 8–12 | E2: generate and grade the 626 attacks, then predict success within style conditions | Enough samples for an effect size with an interval |
+| 3 (stretch) | 6–8 | E3: steering with controls | Target check passes |
 | Write-up | \~8 | Lead with the finding, two figures, limits | BlueDot advises at least a full day |
+
+These total about 37–50 hours against the sprint's 30. They're your own estimates, and all of E1–E3 stay in scope for now.
 
 ### What if a gate fails?
 
