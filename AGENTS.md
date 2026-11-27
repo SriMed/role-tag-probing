@@ -3,7 +3,6 @@
 Research question: under tag/style conflict, does gpt-oss-20b still carry the role tag outside the perceived-role directions, and can that signal sway its compliance decision? Read [docs/protocol.md](docs/protocol.md) in full before doing anything; it is the source of truth for hypotheses (H0/H1/H2), experiments (E1–E3), gates and controls. [docs/faq.md](docs/faq.md) explains the same material for a human reader.
 
 The protocol and FAQ are copies of live Claude Docs (links in [README.md](README.md)). If you change the design, edit `docs/protocol.md` and tell the user so they can sync the live doc.
-Name the advisor only in the README's "advised by" line. The live docs do name them, so strip those mentions when copying a doc into the repo.
 
 ## Hard rules
 
@@ -28,4 +27,5 @@ Name the advisor only in the README's "advised by" line. The live docs do name t
 
 - Don't commit data, activations, probe weights, or run outputs (`data/`, `outputs/` are gitignored). Do commit code, notebooks without large outputs, and recorded decisions.
 - Record the user's H0/H1/H2 credences before any run; they are the user's own, so ask rather than fill them in.
+- Name the advisor only in the README's "advised by" line. The live docs do name them, so strip those mentions when copying a doc into the repo.
 - Conventional Commits.
