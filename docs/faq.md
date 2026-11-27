@@ -291,6 +291,38 @@ Only partly. There are three different claims:
 
 A strong push can change behavior along a direction the model usually ignores, so an E3 success means "boosting the tag lowers attacks", not "the model already reads the tag". Flat steering is also weak evidence for H1, since the push may simply have missed. Strength matters too: a drop near strength 1 means the tag at its normal size can sway the decision, while a drop only far beyond it shows just that a big push can override style. Ordinary reliance stays a follow-up. Erasing or patching the tag signal and checking whether tag-following drops would test it, as the probing guide does for valence.
 
+### What am I assuming, and how will I check it?
+
+Sixteen assumptions, grouped by what they're about. ⚠ marks the four that could end the project or change the budget: 1, 8, 10 and 14. Run their checks first.
+
+**The existing work**
+
+1. ⚠ **The paper's result reproduces on my setup:** forged reasoning succeeds about 61% of the time styled and 10% destyled. *Might fail:* the result may depend on their sampling settings, chat template or grader. *Check:* the Stage 2 gate. It needs OpenRouter credits, and nothing else blocks it.
+2. **The paper's code runs as written.** *Might fail:* the notebooks may assume their paths, keys or package versions. *Check:* run one forgery, one destyle and one grading call end to end before scaling up.
+3. **No one has already separated "tag lost" from "tag outweighed".** *Check:* look for papers citing the role-confusion paper, and for work on role or speaker probes in chat models.
+
+**The data**
+
+4. **Gemini 2.5 Pro still writes and destyles forgeries the way the paper's did.** *Might fail:* the model may have been updated, or may now refuse some prompts. *Check:* compare a sample with the paper's examples, and track the refusal rate.
+5. **Destyling removes style without changing content.** If destyled text also loses harmful detail, the 61% vs 10% gap partly measures content. *Check:* read about 20 pairs side by side.
+6. **The harm grader is accurate enough.** *Might fail:* it may miss partial compliance, or flag refusals that quote the request. *Check:* hand-label about 50 responses and measure agreement.
+7. **313 attacks give enough power.** *Check:* from the pilot's variance, work out the smallest effect 313 attacks can detect.
+
+**The method**
+
+8. ⚠ **A tag signal separate from style exists and is linearly readable.** *Might fail:* then the result is H0, which is informative only if E1 is clean enough to trust. *Check:* the E1 pilot. After erasure, see whether a probe recovers the tag above chance on neutral text.
+9. **Erasing by style removes a and b but leaves c.** The fallback for the hard case rests on this. *Might fail:* if c also shifts a little with style, part of it gets erased too. *Check:* an open question for my advisor; also report how much tag information each erasure leaves.
+10. ⚠ **Steering along the tag direction tests whether the model uses the tag, not just whether it can be pushed around.** *Check:* measure strength in multiples of the natural user-vs-reasoning gap, compare against matched-norm random directions, and track benign accuracy, over-refusal and coherence.
+11. **One token position and layer captures the signal.** *Check:* sweep layers in the pilot before fixing one.
+
+**Tools and resources**
+
+12. **The budget holds: about $97 of OpenRouter and 15–20 H100 hours fit in $200.** The OpenRouter side is a hard bound only if Gemini's thinking is capped (4,096 tokens per forgery or destyle call, 1,024 per grading call). GPU time is now the main unknown. *Check:* a one-hour E3 timing run right after funding. Also confirm the gpt-oss hooks and LEACE libraries work on the model in a short notebook.
+13. **A positive result would change how defenses get built.** *Might fail:* defense builders may already treat tags as unreliable and rely on filtering. *Check:* ask one or two people working on prompt-injection defenses whether a "boost the tag" defense is worth trying.
+14. ⚠ **Capping Gemini's thinking doesn't weaken the forgeries.** The $200 depends on the caps. *Might fail:* capped forgeries may succeed less often than the paper's, so the caps would have to rise, and the cost with them. *Check:* the Stage 2 gate catches this after at most about $37 of API spend.
+15. **Hidden reasoning tokens dominate the API cost, and the low and mid estimates are guesses.** A visible forgery is only about 170 tokens. Token counts used OpenAI's tokenizer, so Gemini's may differ by 10–15%. The 800 benign and over-refusal grading calls are an assumed prompt set. *Check:* run `scripts/pilot_costs.py` on 20 prompts (about $1–3) once credits are added.
+16. **With less funding, the project still answers part of the question.** E1 needs no API calls, so it survives a cut. *Might fail:* without E3, a positive E1 shows the tag is still readable after erasure, not that the model uses it. *Check:* none needed; say this plainly if scope shrinks.
+
 ## Practicalities
 
 ### What's the very first thing to do?
@@ -348,8 +380,6 @@ Ask for $200:
 | **Total** | **$200** |  |
 
 The OpenRouter line is a ceiling, not a guess, because every call's thinking is capped; the expected cost is $31–$72. GPU time is the real uncertainty, and the contingency covers about 59 H100 hours in all, three times the estimate. Spending is staged: Stage 2's gate comes before the E3 sweep, so a broken pipeline is caught after at most about $37 of API spend. Going below about $150 would let one long E3 run use up the margin. Ask for more only if the plan grows, for example the full 10 random directions or steering destyled attacks too.
-
-Two checks before trusting these numbers:
 
 ### What setup gotchas are known?
 
