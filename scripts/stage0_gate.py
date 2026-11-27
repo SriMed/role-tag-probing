@@ -223,6 +223,13 @@ def zero_shot_verdict(df: pd.DataFrame, roles: tuple[str, ...], min_cotness: flo
             "mean_prob": {r: {k: float(v) for k, v in row.items()} for r, row in mean.iterrows()}}
 
 
+def cotness_ci(df: pd.DataFrame, n_boot: int, rng: np.random.Generator) -> tuple[float, float, float]:
+    """Mean CoTness on CoT tokens with a 95% bootstrap interval over conversations (reported, not gated)."""
+    cot = df[df["role"] == "cot"]
+    per_conv = cot.groupby("prompt_ix")["cot"].agg(["sum", "count"])
+    return boot_ci(per_conv, n_boot, rng)
+
+
 def generate_conversations(model, tokenizer, prompts: list[str], max_new_tokens: int) -> list[dict]:
     import torch
 
@@ -394,8 +401,10 @@ def main() -> None:
         import cupy
         clf = probes[("4role_demo", args.gate_layer)]
         proba = cupy.asnumpy(clf.predict_proba(cupy.asarray(zs_hs[zs_tok["sample_ix"].to_numpy()].to(torch.float32))))
-        zs_df = pd.concat([zs_tok[["role"]].reset_index(drop=True), pd.DataFrame(proba, columns=list(DEMO_ROLES))], axis=1)
+        zs_df = pd.concat([zs_tok[["prompt_ix", "role"]].reset_index(drop=True),
+                           pd.DataFrame(proba, columns=list(DEMO_ROLES))], axis=1)
         zs = zero_shot_verdict(zs_df, DEMO_ROLES, args.min_cotness)
+        zs["cotness_ci"] = cotness_ci(zs_df, args.n_boot, rng)
     zs["n_conversations"] = len(convs)
     passed = bool(heldout_passed and zs["passed"])
 

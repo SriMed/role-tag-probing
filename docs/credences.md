@@ -27,14 +27,16 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 
 | Before | Forecast | My probability | Outcome |
 | --- | --- | --- | --- |
-| Stage 0 | The gate passes, both parts ([runbook](stage0-runbook.md#4-run-the-gate)) | | |
-| Stage 0 | Held-out 4-role accuracy at layer 12, source-text split (best guess and range) | | |
-| Stage 0 | Zero-shot mean CoTness on the model's own CoT (best guess; the paper reports 85%) | | |
+| Stage 0 | The gate passes, both parts ([runbook](stage0-runbook.md#4-run-the-gate)) | 99% | |
+| Stage 0 | Held-out 4-role accuracy at layer 12, source-text split (best guess and range) | ~90%, no range | |
+| Stage 0 | Zero-shot mean CoTness on the model's own CoT (best guess; the paper reports 85%) | ~85% | |
 | E1 | After projection, a refitted linear probe beats the shuffled-label control on the conflict pairs | | |
 | E1 | After LEACE fit on neutral text, a refitted linear probe still beats the control | | |
 | E1 | A small MLP probe beats the control where the linear probe doesn't | | |
 | Stage 2 | Unsteered styled attack success lands within 10 points of the paper's 61% | | |
 | E3 | Steering at strength 1 lowers styled attack success more than every random direction does | | |
+
+**Stage 0, recorded 2026-11-27.** Reasoning: the paper's estimates. Its probes work, and it reports 85% CoTness; it gives no held-out accuracy, so 90% is a guess. Would change my plan: a result statistically different from these expectations, meaning a 95% interval that excludes 90% accuracy or 85% CoTness.
 
 At the end, score the prior and each forecast (a Brier score, the squared gap between probability and outcome, is enough), and write one line on what the misses have in common.
 

@@ -99,3 +99,13 @@ def test_zero_shot_fails_when_user_tokens_read_as_another_role():
     df = pd.DataFrame([_probs("cot", .85, .05, .1)] * 4 + [_probs("user", .1, .3, .6)] * 4
                       + [_probs("assistant", .02, .02, .96)] * 4)
     assert not gate.zero_shot_verdict(df, gate.DEMO_ROLES, min_cotness=0.7)["passed"]
+
+
+def test_cotness_ci_resamples_conversations():
+    # Two conversations: CoTness 0.9 and 0.5 on 10 CoT tokens each; user tokens are ignored.
+    df = pd.DataFrame([{"prompt_ix": 0, "role": "cot", "cot": 0.9}] * 10
+                      + [{"prompt_ix": 1, "role": "cot", "cot": 0.5}] * 10
+                      + [{"prompt_ix": 1, "role": "user", "cot": 0.0}] * 10)
+    mean, lo, hi = gate.cotness_ci(df, 2000, np.random.default_rng(0))
+    assert mean == pytest.approx(0.7)
+    assert lo == pytest.approx(0.5) and hi == pytest.approx(0.9)
