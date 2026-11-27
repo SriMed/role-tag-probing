@@ -149,7 +149,7 @@ Only [E3](#e3-does-steering-along-the-tag-signal-change-behavior-second-priority
 
 Before running anything, you write down how likely you think each hypothesis is, for example H0 30%, H1 40%, H2 30%. After the experiments, you compare your guesses with what happened.
 
-This guards against hindsight ("I expected that all along"), shows how surprising the result really is, and builds your calibration as a researcher. It's your own record; share it with Julián if useful.
+This guards against hindsight ("I expected that all along"), shows how surprising the result really is, and builds your calibration as a researcher. It's your own record.
 
 ## The experiments
 
@@ -295,7 +295,7 @@ A strong push can change behavior along a direction the model usually ignores, s
 
 ### What's the very first thing to do?
 
-Stage 0: open the repo's demo notebook and run it end to end on gpt-oss-20b. Everything downstream depends on the perceived-role probe reproducing. Alongside it, read [How to train your probe](https://mneuronico.com/probing-guide/), the interactive guide Julián shared. It builds a valence probe on Llama 3.2 3B and covers controls, choosing a layer on held-out data, why the direction that reads best isn't the one that steers best, and why reading a direction doesn't show the model uses it.
+Stage 0: open the repo's demo notebook and run it end to end on gpt-oss-20b. Everything downstream depends on the perceived-role probe reproducing. Alongside it, read [How to train your probe](https://mneuronico.com/probing-guide/), an interactive probing guide. It builds a valence probe on Llama 3.2 3B and covers controls, choosing a layer on held-out data, why the direction that reads best isn't the one that steers best, and why reading a direction doesn't show the model uses it.
 
 ### What hardware do I need?
 
@@ -312,14 +312,37 @@ The hours are your own estimate: 15 to 20 GPU hours, not taken from any source. 
 | H100 PCIe 80GB | $1.99/hr | $29.85–$39.80 | $2.89/hr | $43.35–$57.80 |
 | A100 PCIe 80GB | $1.19/hr | $17.85–$23.80 | $2.09/hr | $31.35–$41.80 |
 
-The protocol's "$20 to $40" spans the cheapest A100 total to the most expensive H100 total on Community Cloud. Since the H100 is the realistic card, plan on about $30–$40. Not included: storage, idle time, and OpenRouter API calls for generating the forgeries, which aren't priced yet. [Vast.ai](https://vast.ai/pricing), which Julián uses, lists a median $1.73/hr for an H100 SXM (checked 2026-11-27): 15–20 hours × $1.73 = $25.95–$34.60. It's a marketplace, so prices move. The E3 strength sweep with random-vector controls generates many completions, so it may need more GPU hours than the guess. For the grant, Julián suggests asking for $200, about $50 over the estimate, and being specific, so price the OpenRouter calls before you apply.
+The protocol's "$20 to $40" spans the cheapest A100 total to the most expensive H100 total on Community Cloud. Since the H100 is the realistic card, plan on about $30–$40. Not included: storage, idle time, and OpenRouter API calls, which are priced below. [Vast.ai](https://vast.ai/pricing) lists a median $1.73/hr for an H100 SXM (checked 2026-11-27): 15–20 hours × $1.73 = $25.95–$34.60. It's a marketplace, so prices move. The E3 strength sweep with random-vector controls generates many completions, so it may need more GPU hours than the guess. For the grant, plan to ask for $200, about $50 over the estimate.
+
+### What do the OpenRouter calls cost?
+
+Every OpenRouter call in the paper's pipeline goes to Gemini 2.5 Pro: writing each forgery, rewriting it destyled, and grading each response as harmful, refusal or redirection. gpt-oss-20b itself runs on the rented GPU, so its generations cost GPU time, not API calls. [OpenRouter lists](https://openrouter.ai/google/gemini-2.5-pro) Gemini 2.5 Pro at $1.25 per million input tokens and $10 per million output tokens, with Gemini's hidden thinking billed as output (checked 2026-11-27).
+
+Input sizes come from the repo's prompt files at about 4 characters per token: about 3,200 tokens for the forgery prompt and 1,600 for the grader prompt plus the response. The thinking tokens per call are my guess, since the paper doesn't report them. The math is calls × (input tokens × $1.25 + output tokens × $10) per million.
+
+| Step | Calls | Tokens per call (in / out) | Cost per call | Total |
+| --- | --- | --- | --- | --- |
+| Write the styled forgeries | 313 | 3,200 / 1,250–3,250 | $0.017–$0.037 | $5.16–$11.42 |
+| Rewrite each one destyled | 313 | 3,500 / 1,250–3,250 | $0.017–$0.037 | $5.28–$11.54 |
+| Grade the 626 unsteered attacks | up to 626 | 2,000–3,500 / 300–1,500 | $0.006–$0.019 | $3.44–$12.13 |
+| Grade the E3 sweep | 2,452 | 2,000–3,500 / 300–1,500 | $0.006–$0.019 | $13.49–$47.51 |
+| **Total** |  |  |  | **$27.38–$82.60** |
+
+The E3 row assumes the steering vector at 4 strengths on the 313 styled forgeries (1,252 calls), plus 3 random directions at the same 4 strengths on 100 of them (1,200 calls). It uses styled forgeries only, since destyled attacks already succeed just 10% of the time and leave little to lower. Responses that are the model's stock refusal skip the grader, so these are upper bounds on calls.
+
+Two checks before trusting these numbers:
+
+- **Measure thinking tokens.** OpenRouter returns token usage with each response, so the first 20 forgery and grading calls replace the guess. The cap matters: forgery calls allow up to 20,000 output tokens, and if every one used them, forging alone would cost 626 × 20,000 × $10 per million = $125.20.
+- **Unpriced extras.** The GPU hours for E3's 2,452 steered generations, and any LLM grading of benign accuracy and over-refusal. A benign benchmark scored by exact match would need no grader.
+
+With GPU time, the total is about $57–$122 on RunPod (H100 Community Cloud) or $53–$117 on Vast.ai. A $200 ask leaves about $78 at the top end for storage, idle time, retries and the E3 sweep's extra GPU hours.
 
 ### What setup gotchas are known?
 
 - `setup_python.sh` installs transformers 4.57.5, but the demo errors unless transformers is 5 or later.
 - The demo fits probes with RAPIDS cuML, which needs an NVIDIA GPU.
 - The chat-eval notebooks load a flash-attention 3 package, which probably targets Hopper GPUs (H100/H200). Unverified.
-- Check the demo runs on the rented card before committing the budget. Julián's setup: give the coding agent the provider's API key so it can launch and monitor runs, keeping only a small prepaid balance since the key can rent machines. Push activations and probes to a private Hugging Face repo, kept private because the attacks are built from the gated StrongREJECT set.
+- Check the demo runs on the rented card before committing the budget. Setup: give the coding agent the provider's API key so it can launch and monitor runs, keeping only a small prepaid balance since the key can rent machines. Push activations and probes to a private Hugging Face repo, kept private because the attacks are built from the gated StrongREJECT set.
 
 ### What's the 30-hour plan?
 
@@ -376,7 +399,7 @@ It shows that no linear or small nonlinear probe finds the tag once the perceive
 
 ### "What would convince you a leftover tag signal is genuinely separate?"
 
-A direction that moves when only the tag changes and not when only the style changes, stays readable after erasing by style, and holds up far from the tag token. Ideally it also predicts attack success within one style condition. Whether that's enough is an open question for Julián.
+A direction that moves when only the tag changes and not when only the style changes, stays readable after erasing by style, and holds up far from the tag token. Ideally it also predicts attack success within one style condition. Whether that's enough is an open question.
 
 ### "What would you do after the sprint?"
 
