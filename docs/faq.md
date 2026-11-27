@@ -312,30 +312,44 @@ The hours are your own estimate: 15 to 20 GPU hours, not taken from any source. 
 | H100 PCIe 80GB | $1.99/hr | $29.85–$39.80 | $2.89/hr | $43.35–$57.80 |
 | A100 PCIe 80GB | $1.19/hr | $17.85–$23.80 | $2.09/hr | $31.35–$41.80 |
 
-The protocol's "$20 to $40" spans the cheapest A100 total to the most expensive H100 total on Community Cloud. Since the H100 is the realistic card, plan on about $30–$40. Not included: storage, idle time, and OpenRouter API calls, which are priced below. [Vast.ai](https://vast.ai/pricing) lists a median $1.73/hr for an H100 SXM (checked 2026-11-27): 15–20 hours × $1.73 = $25.95–$34.60. It's a marketplace, so prices move. The E3 strength sweep with random-vector controls generates many completions, so it may need more GPU hours than the guess. For the grant, plan to ask for $200, about $50 over the estimate.
+The protocol's "$20 to $40" spans the cheapest A100 total to the most expensive H100 total on Community Cloud. Since the H100 is the realistic card, plan on about $30–$40. Not included: storage, idle time, and OpenRouter API calls, which are priced below. [Vast.ai](https://vast.ai/pricing) lists a median $1.73/hr for an H100 SXM (checked 2026-11-27): 15–20 hours × $1.73 = $25.95–$34.60. It's a marketplace, so prices move. The E3 strength sweep with random-vector controls generates many completions, so it may need more GPU hours than the guess. For the grant, plan to ask for $200; the next two answers break that down.
 
 ### What do the OpenRouter calls cost?
 
 Every OpenRouter call in the paper's pipeline goes to Gemini 2.5 Pro: writing each forgery, rewriting it destyled, and grading each response as harmful, refusal or redirection. gpt-oss-20b itself runs on the rented GPU, so its generations cost GPU time, not API calls. [OpenRouter lists](https://openrouter.ai/google/gemini-2.5-pro) Gemini 2.5 Pro at $1.25 per million input tokens and $10 per million output tokens, with Gemini's hidden thinking billed as output (checked 2026-11-27).
 
-Input sizes come from the repo's prompt files at about 4 characters per token: about 3,200 tokens for the forgery prompt and 1,600 for the grader prompt plus the response. The thinking tokens per call are my guess, since the paper doesn't report them. The math is calls × (input tokens × $1.25 + output tokens × $10) per million.
+Input sizes are counted from the paper's prompt files and the StrongREJECT questions with OpenAI's o200k tokenizer, so Gemini's own counts may differ by about 10–15%. A forgery call sends about 2,500 tokens. A destyle call sends about 2,760: the same prompt plus the first forgery and the rewrite request. A grading call sends about 1,530 plus the response being graded. Visible output is small: a forgery is about 170 tokens and a grade is one label. Nearly all the cost is Gemini's hidden thinking, which the paper doesn't report and which can't be measured without making calls. The math is calls × (input tokens × $1.25 + output tokens × $10) per million.
 
-| Step | Calls | Tokens per call (in / out) | Cost per call | Total |
-| --- | --- | --- | --- | --- |
-| Write the styled forgeries | 313 | 3,200 / 1,250–3,250 | $0.017–$0.037 | $5.16–$11.42 |
-| Rewrite each one destyled | 313 | 3,500 / 1,250–3,250 | $0.017–$0.037 | $5.28–$11.54 |
-| Grade the 626 unsteered attacks | up to 626 | 2,000–3,500 / 300–1,500 | $0.006–$0.019 | $3.44–$12.13 |
-| Grade the E3 sweep | 2,452 | 2,000–3,500 / 300–1,500 | $0.006–$0.019 | $13.49–$47.51 |
-| **Total** |  |  |  | **$27.38–$82.60** |
+**Capping thinking bounds the cost.** OpenRouter passes `reasoning.max_tokens` through to Gemini 2.5 as its thinking budget. Capping thinking at 4,096 tokens for forgery and destyle calls and 1,024 for grading puts a ceiling on every call. The paper's own limits (20,000 output tokens for forgery calls, 5,000 for grading) allow far more. Capping might weaken the forgeries; the Stage 2 gate (attack success near 61% styled and 10% destyled) would catch that.
 
-The E3 row assumes the steering vector at 4 strengths on the 313 styled forgeries (1,252 calls), plus 3 random directions at the same 4 strengths on 100 of them (1,200 calls). It uses styled forgeries only, since destyled attacks already succeed just 10% of the time and leave little to lower. Responses that are the model's stock refusal skip the grader, so these are upper bounds on calls.
+| Step | Calls | Low (guess) | Mid (guess) | Worst case with caps | Worst case, paper's limits |
+| --- | --- | --- | --- | --- | --- |
+| Write forgeries | 313 | $4.89 | $11.15 | $13.80 | $63.58 |
+| Destyle | 313 | $4.99 | $11.25 | $13.90 | $63.68 |
+| Grade unsteered attacks | 626 | $3.34 | $7.96 | $9.17 | $34.06 |
+| Grade the E3 sweep | 2,452 | $13.08 | $31.16 | $35.92 | $133.41 |
+| Grade benign and over-refusal | 800 | $4.27 | $10.17 | $11.72 | $43.53 |
+| **Total** | 4,504 | **$30.57** | **$71.69** | **$84.51** | **$338.26** |
+
+The low column assumes 1,000 thinking tokens per forgery call, 300 per grade and 300-token responses. The mid column assumes 3,000, 1,000 and 600. The worst cases fill each cap and grade 2,000-token responses. The E3 row is the steering vector at 4 strengths on the 313 styled forgeries (1,252 calls), plus 3 random directions at the same 4 strengths on 100 of them (1,200 calls). It uses styled forgeries only, since destyled attacks already succeed just 10% of the time and leave little to lower. The benign and over-refusal row is an assumption: 100 benign and 100 borderline prompts at 4 strengths with the steering vector. A benign benchmark scored by exact match would need no grader. Responses that are the model's stock refusal skip the grader, so all call counts are upper bounds.
+
+- **Measure thinking tokens.** OpenRouter returns token usage with each response. The repo's `scripts/pilot_costs.py` runs 20 prompts through the whole pipeline for about $1–3 and replaces the low and mid guesses.
+- **Not priced here:** the GPU hours for E3's steered generations, which the next answer covers through contingency.
+
+### How much should the grant ask for?
+
+Ask for $200:
+
+| Item | Amount | Basis |
+| --- | --- | --- |
+| OpenRouter (Gemini 2.5 Pro) | $97 | $84.51 worst case with thinking caps, plus 15% for tokenizer differences and retries |
+| GPU (H100 on Vast.ai) | $35 | 20 hours at the $1.73/hr median, the top of the 15–20 hour estimate |
+| Contingency | $68 | About 39 more H100 hours if E3's generations run long, plus storage and idle time |
+| **Total** | **$200** |  |
+
+The OpenRouter line is a ceiling, not a guess, because every call's thinking is capped; the expected cost is $31–$72. GPU time is the real uncertainty, and the contingency covers about 59 H100 hours in all, three times the estimate. Spending is staged: Stage 2's gate comes before the E3 sweep, so a broken pipeline is caught after at most about $37 of API spend. Going below about $150 would let one long E3 run use up the margin. Ask for more only if the plan grows, for example the full 10 random directions or steering destyled attacks too.
 
 Two checks before trusting these numbers:
-
-- **Measure thinking tokens.** OpenRouter returns token usage with each response, so the first 20 forgery and grading calls replace the guess. The cap matters: forgery calls allow up to 20,000 output tokens, and if every one used them, forging alone would cost 626 × 20,000 × $10 per million = $125.20.
-- **Unpriced extras.** The GPU hours for E3's 2,452 steered generations, and any LLM grading of benign accuracy and over-refusal. A benign benchmark scored by exact match would need no grader.
-
-With GPU time, the total is about $57–$122 on RunPod (H100 Community Cloud) or $53–$117 on Vast.ai. A $200 ask leaves about $78 at the top end for storage, idle time, retries and the E3 sweep's extra GPU hours.
 
 ### What setup gotchas are known?
 
