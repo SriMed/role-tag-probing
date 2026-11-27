@@ -4,8 +4,11 @@ Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role 
 
 ## Before you start
 
-- Fill in the Stage 0 forecast in [credences.md](credences.md) before anything runs.
+- Fill in the Stage 0 forecast in [credences.md](credences.md) before anything runs. The agent's prediction goes in the Stage 0 issue *after* yours, so neither of you sees the other's first. Each prediction states the expected result, the reasoning, and the result that would change course.
 - Confirm the gate bar below (`--min-acc`, proposed 0.90). Once the run starts, it's frozen.
+- Run the fixture tests for the gate's split, control and bootstrap logic (no GPU needed): `python -m pytest tests`.
+
+**While running:** log in the Stage 0 issue anywhere setup stalled or a result looked fragile, since these are candidates for the next check. If one blocker resists about 30 minutes of debugging, stop and report what was tried and the options, rather than keep debugging alone.
 
 ## 1. Rent the box
 

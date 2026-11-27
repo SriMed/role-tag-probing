@@ -134,6 +134,33 @@ def build_input_df(raw: list[dict], tokenizer, max_seqlen: int) -> pd.DataFrame:
     return pd.DataFrame(rows).assign(prompt_ix=lambda d: range(len(d)))
 
 
+# ---------------------------------------------------------------- splits, control, verdict
+
+def split_by_source(tok: pd.DataFrame, test_frac: float, rng: np.random.Generator) -> pd.Series:
+    """Test mask holding out whole source texts, so every tagged copy of a text sits on one side."""
+    bases = tok["base_seq_ix"].unique()
+    test = rng.choice(bases, size=max(1, int(len(bases) * test_frac)), replace=False)
+    return tok["base_seq_ix"].isin(test)
+
+
+def split_by_prompt(tok: pd.DataFrame, test_frac: float, rng: np.random.Generator) -> pd.Series:
+    """The demo's split: holds out (text, tag) variants, so a text's other tags can sit in train."""
+    prompts = tok["prompt_ix"].unique()
+    test = rng.choice(prompts, size=max(1, int(len(prompts) * test_frac)), replace=False)
+    return tok["prompt_ix"].isin(test)
+
+
+def shuffled_labels(tok: pd.DataFrame, roles: tuple[str, ...], rng: np.random.Generator) -> pd.Series:
+    """Control labels: one random role per sequence, shared by all its tokens, independent of the true tag."""
+    prompts = tok["prompt_ix"].unique()
+    label = dict(zip(prompts, rng.choice(np.array(roles), size=len(prompts))))
+    return tok["prompt_ix"].map(label)
+
+
+def gate_passes(real: dict, ctrl: dict, min_acc: float) -> bool:
+    return bool(real["ci_lo"] > ctrl["ci_hi"] and real["acc"] >= min_acc)
+
+
 # ---------------------------------------------------------------- probes
 
 def fit_lr(x, y, C: float):
@@ -232,22 +259,17 @@ def main() -> None:
     counts = tok.groupby("role").size().to_dict()
 
     # Splits. Source-text split (the gate) and the demo's per-variant split (for comparison).
+    tok["test_src"] = split_by_source(tok, args.test_frac, rng)
+    tok["test_demo"] = split_by_prompt(tok, 0.1, rng)
+    tok["shuffled_role"] = shuffled_labels(tok, ALL_ROLES, rng)
     bases = tok["base_seq_ix"].unique()
-    test_bases = set(rng.choice(bases, size=max(1, int(len(bases) * args.test_frac)), replace=False))
-    prompts = tok["prompt_ix"].unique()
-    test_prompts = set(rng.choice(prompts, size=max(1, int(len(prompts) * 0.1)), replace=False))
-
-    # Shuffled-label control: one random role per sequence, shared by all its tokens.
-    seq_label = {p: rng.choice(ALL_ROLES) for p in prompts}
-    tok["shuffled_role"] = tok["prompt_ix"].map(seq_label)
+    test_bases = set(tok.loc[tok["test_src"], "base_seq_ix"].unique())
 
     rows, probes = [], {}
     for roles_name, roles in (("4role_demo", DEMO_ROLES), ("5role_with_tool", ALL_ROLES)):
         d = tok[tok["role"].isin(roles)].reset_index(drop=True)
         d_ctrl = d[d["shuffled_role"].isin(roles)].reset_index(drop=True)
-        src_test = d["base_seq_ix"].isin(test_bases)
-        ctrl_test = d_ctrl["base_seq_ix"].isin(test_bases)
-        demo_test = d["prompt_ix"].isin(test_prompts)
+        src_test, ctrl_test, demo_test = d["test_src"], d_ctrl["test_src"], d["test_demo"]
         for layer in layers:
             for split, label, frame, test_mask, group in (
                 ("source_text", "role", d, src_test, "base_seq_ix"),
@@ -269,7 +291,7 @@ def main() -> None:
 
     real = get("4role_demo", args.gate_layer, "source_text", "role")
     ctrl = get("4role_demo", args.gate_layer, "source_text", "shuffled_role")
-    passed = bool(real.ci_lo > ctrl.ci_hi and real.acc >= args.min_acc)
+    passed = gate_passes(real, ctrl, args.min_acc)
 
     gate_test = tok[tok["role"].isin(DEMO_ROLES) & tok["base_seq_ix"].isin(test_bases)]
     summary = {
