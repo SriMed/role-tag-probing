@@ -1,14 +1,14 @@
 # Is the role tag lost, or outweighed? A BlueDot project proposal
 
-Copied from the live Claude Doc on 2026-11-23.
+Copied from the live Claude Doc on 2026-11-27.
 
 ## Quick hits
 
 - **Question.** When a role tag and the style of the text disagree, does the model still carry the tag internally, and can that signal sway its compliance decision?
 - **Why it matters.** [Ye, Cui and Hadfield-Menell](https://arxiv.org/abs/2603.12277) argue prompt injection works because models infer who is speaking from how text sounds, not from its role tag. If the tag is still represented but ignored, training or inference-time fixes may suffice. If it is gone, the fix is architectural.
-- **Approach.** Matched pairs that differ only by tag. A probe trained after the paper's perceived-role directions are removed, with a linear and a small nonlinear version, and control baselines. A correlation with attack success. An optional steering test.
+- **Approach.** Matched pairs that differ only by tag. A probe trained after the paper's perceived-role directions are removed, with a linear and a small nonlinear version, and control baselines. A steering test along the leftover tag signal, second in priority. Optionally, a correlation with attack success.
 - **Decisive check.** The perceived-role probe must read chance after the projection, and a positive control must pass. Without both, no result can be interpreted.
-- **What the results could establish.** Decodability of the tag beyond the paper's perceived-role directions, and a correlation with attack success. A causal claim needs the steering test to pass its target check. A null shows only that neither a linear nor a small nonlinear probe found a signal, not that the tag is absent.
+- **What the results could establish.** Decodability of the tag beyond the paper's perceived-role directions, and whether boosting it changes attack success, which needs the steering test to pass its target check. If E2 runs, a correlation with attack success too. A null shows only that neither a linear nor a small nonlinear probe found a signal, not that the tag is absent.
 - **Contribution.** A diagnosis of one model (gpt-oss-20b), not a defense. A null or partial result will be reported as such.
 
 ## Background: what the paper found
@@ -95,7 +95,7 @@ These are the main ways the design could mislead, and how each is handled.
 | Independence and splits | Paired or repeated items in both train and test inflate accuracy. | Split by source text and keep both members of a pair in the same fold. For E2, account for attempts that share a prompt template. |
 | Rules set before outcomes | Choosing layers, N or thresholds after seeing attack results. | Select layers and the distance cutoff N on a dev split, freeze them, and report on held-out data. Record any later choice as exploratory. |
 | E2 is correlational | Destyling moves tag signal and CoTness together. | Analyze within each style condition. Do not use E2 to decide between H1 and H2. |
-| E3 steering purity | The steering direction may carry style, and steering the perceived-role direction would lower attacks exactly as H0 predicts. | Check its cosine with the style direction, project out style and role directions, and verify the residual tag signal rises downstream. Use a matched-norm random direction and track benign accuracy and over-refusal. |
+| E3 steering purity | The steering direction may carry style, and steering the perceived-role direction would lower attacks exactly as H0 predicts. | Check its cosine with the style direction, project out style and role directions, and verify the residual tag signal rises downstream. Use several matched-norm random directions and track benign accuracy and over-refusal. |
 | Linear-only null | Linear erasure can leave information that only a nonlinear reader finds. In Fel et al.'s training experiments, LEACE brought a refitted linear probe to 0.59 while a nonlinear probe stayed above 0.98. A linear-only null cannot support H0. | At each layer, report a refitted linear probe and a small MLP probe on the post-projection activations. Call H0 supported only if both sit at the control baseline. |
 | Which activation is probed | The repo's probes read normalized pre-MLP activations (the output of post\_attention\_layernorm), not the residual stream, and skip tag tokens. A projection applied to the residual stream may not remove what the probe reads. | Pick one site for E1 and E3. Apply edits there and check the perceived-role probe at that same site reads chance after the edit. |
 | Steering controls from the nearest prior test | A follow-up on gpt-oss-20b lists unread steered outputs, a layer chosen on the reporting data, no random-direction control over the whole tool result, and a mixture-of-experts routing confound. | Read a sample of steered outputs, choose the layer on a dev split, run the random-direction control over the same span, and check whether steering shifts expert routing. |
@@ -112,7 +112,7 @@ These are the main ways the design could mislead, and how each is handled.
 
 **A weaker finding if c is out of reach.** I can still measure how far the tag nudges the shared channel under conflict: how much the perceived-role probe's output shifts between the user-tagged and think-tagged copies of a pair. That shows the tag is outweighed rather than fully lost, and by how much. It can't separate H0 from H1 and H2, since H0 already allows this nudge.
 
-**Three different claims.** E1 can show the tag is decodable. E3 can show that pushing along it changes behavior. Neither shows the model relies on the tag in normal use, because a strong push can change behavior along a direction the model usually ignores. So an E3 success reads as "boosting the tag lowers attacks", and ordinary reliance stays a follow-up.
+**Three different claims.** E1 can show the tag is decodable. E3 can show that pushing along it changes behavior. Neither shows the model relies on the tag in normal use, because a strong push can change behavior along a direction the model usually ignores. So an E3 success reads as "boosting the tag lowers attacks", and ordinary reliance stays a follow-up; erasing or patching the tag signal and checking whether tag-following drops would test it, as the probing guide does for valence. Strength matters too. A drop near strength 1 means the tag at its normal size can sway the decision. A drop only far beyond it shows that a large push can override style, which is weaker.
 
 ## Run instructions
 
@@ -153,20 +153,20 @@ The hard case is *readable after projection, unreadable after LEACE*. Two storie
 | Why the tag is readable after projection | Projection left b, which carries the tag's small nudge | Projection left c |
 | Why it is unreadable after LEACE | LEACE removed b | LEACE removed c too |
 
-To tell the stories apart, inspect what LEACE removed: at most one direction fewer than the number of roles. For each direction, check whether activation along it moves when only the tag changes (the conflict pairs) and when only the style changes (same tag). A direction that moves with the tag but not the style is c; one that moves with the style is b. A direction may well move with both, since the components need not line up with single directions and may interact nonlinearly, so this mixed case may be the most likely one, not an edge case. If a direction moves with both, fall back to erasing by style¹: fit LEACE with style as the label on data where the tag is fixed, which should remove a and b and keep c. Risk: if c also responds to style, part of it is removed, erring toward H0. Style could be defined by the paper's styled vs destyled forgeries (only style differs, but they are generated for E2) or by CoT-styled vs ordinary text under a user tag (built for E1, but content also differs).
+To tell the stories apart, inspect what LEACE removed: at most one direction fewer than the number of roles. For each direction, check whether activation along it moves when only the tag changes (the conflict pairs) and when only the style changes (same tag). A direction that moves with the tag but not the style is c; one that moves with the style is b. A direction may well move with both, since the components need not line up with single directions and may interact nonlinearly, so this mixed case may be the most likely one, not an edge case. If a direction moves with both, fall back to erasing by style¹: fit LEACE with style as the label on data where the tag is fixed, which should remove a and b and keep c. Risk: if c also responds to style, part of it is removed, erring toward H0. Style could be defined by the paper's styled vs destyled forgeries (only style differs, but they are generated in Stage 2) or by CoT-styled vs ordinary text under a user tag (built for E1, but content also differs).
 
 LEACE is linear, so the MLP probe is still needed.
 
-**E2: does residual tag signal predict attack success? (core)**
+**E2: does residual tag signal predict attack success? (optional)**
 
 1. Score each attack attempt on residual tag signal and on the paper's CoTness measure, then test whether the tag signal adds predictive power, within each style condition.
 2. Optional readout: apply the Jacobian lens (Gurnee et al.) at forged-CoT positions and compare successful and failed attacks for concepts like injection, fake or user.
 
-**E3: causal steering (stretch only)**
+**E3: causal steering (second priority)**
 
-1. Steer forged-CoT tokens along the difference of means between user-tagged and think-tagged conflict text, at increasing strength, after projecting out the style direction (styled minus destyled forgeries) and the perceived-role directions.
+1. Steer forged-CoT tokens along the difference of means between user-tagged and think-tagged conflict text, at increasing strength, after projecting out the style direction (styled minus destyled forgeries) and the perceived-role directions. Steer with this raw difference of means: the [probing guide](https://mneuronico.com/probing-guide/) Julián shared finds it steers better than directions tuned for reading. Measure strength in multiples of the natural gap, the average user-vs-think difference along this vector, so strength 1 adds what the tag normally adds.
 2. Verify the residual tag signal rises downstream. If it does not, stop and mark the result unresolved.
-3. Add a matched-norm random direction and track benign accuracy and over-refusal at each strength.
+3. Add several matched-norm random directions and track benign accuracy, over-refusal and the coherence of steered outputs at each strength. The probing guide uses 10 random directions; at 626 attacks per arm and strength, a subset of attacks may be needed to keep generation cost down.
 
 **Metrics.** Selectivity (probe accuracy minus control-task accuracy) per layer and distance bin, with bootstrap intervals over source texts. For E2, an effect size with an interval and a within-condition comparison. No fixed thresholds yet: set them on the dev split.
 
@@ -176,12 +176,12 @@ LEACE is linear, so the MLP probe is still needed.
 
 ## 30-hour plan
 
-My estimates total about 37–50 hours against the sprint's 30 hours. E1 and E2 are the core and E3 is the stretch; all three stay in scope for now.
+My estimates total about 37–50 hours against the sprint's 30 hours. E1 is the core. Since the first meeting with Julián, E3 comes second: it is the only test that bears on H1 versus H2, and E2 can't. E2 is optional. It needs the same graded attacks as E3, so dropping it saves only its analysis.
 
 1. **Stage 0, about 5–8 hours: reproduce the perceived-role probes.** Run the demo on gpt-oss-20b; most of the time is environment setup (the transformers version clash, RAPIDS cuML). *Gate:* probes separate tags on held-out neutral text. If not, stop and diagnose before anything else.
 2. **Stage 1, about 10–14 hours: E1.** Build matched pairs, run the projection, train the residual probe with controls. *Gate:* positive control passes and the perceived-role probe is at chance after projection. If the gate fails, fix the erasure step before reading any result. The upper end allows for switching to LEACE.
-3. **Stage 2, about 8–12 hours: E2.** Generate and grade the 626 attacks, then predict attack success from residual tag signal within each style condition. *Gate:* sample size is enough to estimate an effect with an interval. If not, report E1 alone.
-4. **Stage 3, about 6–8 hours, stretch: E3.** Steering with target check and controls. Skip if Stages 1 and 2 overrun.
+3. **Stage 2, about 8–12 hours: attack data.** Generate and grade the 626 attacks, which E3 needs for its outcome and its style direction. *Gate:* unsteered attack success is close to the paper's (61% styled, 10% destyled). If not, fix the pipeline before steering.
+4. **Stage 3, about 6–8 hours: E3.** Steering with target check and controls. If Stages 1 and 2 overrun, report E1 alone. Optional: E2's within-condition analysis on the same attacks, if time remains.
 5. **Write-up, about 8 hours.** BlueDot's own guide says to plan at least a full day for this. Lead with the finding, include the two figures, and state the limits from the interpretation table.
 
 **Stopping rule.** If a gate fails and cannot be repaired within its stage, write up what was learned as a negative or partial result rather than pushing on.
@@ -192,7 +192,7 @@ My estimates total about 37–50 hours against the sprint's 30 hours. E1 and E2 
 
 ## Risks and open questions
 
-- Compute: this needs a rented GPU. gpt-oss-20b needs about 16GB at native MXFP4, but about 48GB if hardware lacks MXFP4 support and it falls back to BF16, so plan on an 80GB card. RunPod lists an H100 from $1.99/hr and an A100 PCIe from $1.19/hr. My estimate is 15 to 20 GPU hours, roughly $20 to $40, plus storage, idle time and unpriced OpenRouter API costs. The README says the paper ran on an H200. A BlueDot small grant may cover compute.
+- Compute: this needs a rented GPU. gpt-oss-20b needs about 16GB at native MXFP4, but about 48GB if hardware lacks MXFP4 support and it falls back to BF16, so plan on an 80GB card. RunPod lists an H100 from $1.99/hr and an A100 PCIe from $1.19/hr. [Vast.ai](https://vast.ai/pricing), which Julián uses, lists a median $1.73/hr for an H100 SXM (checked 2026-11-27; it is a marketplace, so prices move). My estimate is 15 to 20 GPU hours: 15–20 × $1.73 = $25.95–$34.60 on Vast.ai, plus storage, idle time and unpriced OpenRouter API costs. The E3 strength sweep with random-direction controls generates many completions, so it may need more GPU hours than this guess. The README says the paper ran on an H200. A BlueDot small grant may cover compute. Julián suggests asking for $200, about $50 over the estimate, and being specific, so the OpenRouter calls need pricing before I apply. His setup: give the coding agent the provider's API key so it can launch and monitor runs (keeping only a small prepaid balance, since the key can rent machines), and push activations and probes to a private Hugging Face repo. It stays private because the attacks are built from the gated StrongREJECT set.
 - Novelty: the papers citing arXiv 2603.12277 have not been searched, and the searches so far were a handful of queries.
 - Analysis choices: the layer rule and distance cutoff N will be chosen on a dev split before looking at attack outcomes.
 - Erasure method: projection can leave shared-channel signal (a false alarm), and LEACE fit on neutral text also erases any tag-only channel (a miss). When they disagree, the plan inspects the directions LEACE removed and falls back to erasing by style (see What E1 erases). Open: whether inspecting LEACE's directions works, what to do with a direction that moves with both tag and style, whether the tag-only channel can be assumed to ignore style, and which text should define style.

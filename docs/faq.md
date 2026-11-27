@@ -1,6 +1,6 @@
 # Role-tag project FAQ
 
-Copied from the live Claude Doc on 2026-11-23.
+Copied from the live Claude Doc on 2026-11-27.
 
 ## How to use this FAQ
 
@@ -32,7 +32,7 @@ Because the two answers call for different kinds of fixes.
 
 - **If the tag is still in there but outweighed**, the model already has the information; it just doesn't weight it enough. You can then adjust the weighting without rebuilding the model:
   - *Training:* fine-tune with an extra penalty that discourages relying on style, so the model has to lean on the tag instead. Fel et al. call this reliance shaping (see the follow-up in [Reading the results](#reading-the-results-and-questions-a-supervisor-might-ask)).
-  - *Steering at inference time:* while the model runs, add a vector to its activations that strengthens the tag signal or weakens the style signal. No retraining needed. [E3](#e3-does-steering-along-the-tag-signal-change-behavior-stretch) tests exactly this.
+  - *Steering at inference time:* while the model runs, add a vector to its activations that strengthens the tag signal or weakens the style signal. No retraining needed. [E3](#e3-does-steering-along-the-tag-signal-change-behavior-second-priority) tests exactly this.
 - **If the tag information is gone**, there's nothing to re-weight. You have to change the model itself so the tag can't get washed out. ASIDE is the standard example.
 
 ### What does ASIDE do?
@@ -143,7 +143,7 @@ The real experiment does the same thing in thousands of dimensions.
 
 ### What separates H1 from H2?
 
-Only [E3](#e3-does-steering-along-the-tag-signal-change-behavior-stretch), the steering test, and only partly. E1 tells you whether the tag signal exists, and E2 whether it correlates with attacks. E3 tells you whether boosting it sways the decision. None of them shows, in normal runs without any push, whether the model *uses* it.
+Only [E3](#e3-does-steering-along-the-tag-signal-change-behavior-second-priority), the steering test, and only partly. E1 tells you whether the tag signal exists, and E2 whether it correlates with attacks. E3 tells you whether boosting it sways the decision. None of them shows, in normal runs without any push, whether the model *uses* it.
 
 ### What are the credences for?
 
@@ -153,7 +153,7 @@ This guards against hindsight ("I expected that all along"), shows how surprisin
 
 ## The experiments
 
-E1 and E2 are the core of the project. E3 runs only if there's time.
+E1 is the core of the project. E3 comes second, because it's the only test that bears on H1 versus H2. E2 is optional: it reuses E3's attacks, so it costs only its analysis.
 
 ### What's the core move, in plain terms?
 
@@ -231,21 +231,21 @@ It isn't settled; it's a design question to raise early. The plan has three step
 
 **3. Inspect what LEACE removed.** LEACE removes only a few directions (at most one fewer than the number of roles), and you can look at each one. Knowing the directions doesn't label them, since b and c look the same on neutral text. So test each direction on two kinds of pairs: same text with a different tag (the conflict pairs), and same tag with a different style. A direction that moves with the tag but not the style is c; one that moves with the style is b. Don't expect a clean split: the components need not line up with single directions and may interact nonlinearly, so a direction that moves with both may be the most likely outcome, not an edge case.
 
-If a direction moves with both, fall back to **erasing by style¹**: fit LEACE with style as the label on data where the tag is fixed. That removes a and b (they follow style) and keeps c. The risk: if c also responds to style, some of it goes too, which errs toward H0. Which text should define style is open. The paper's styled vs destyled forgeries differ only in style but are generated for E2, so you'd need some earlier. CoT-styled vs ordinary text under a user tag is built for E1 anyway but also differs in content.
+If a direction moves with both, fall back to **erasing by style¹**: fit LEACE with style as the label on data where the tag is fixed. That removes a and b (they follow style) and keeps c. The risk: if c also responds to style, some of it goes too, which errs toward H0. Which text should define style is open. The paper's styled vs destyled forgeries differ only in style but are generated in Stage 2, so you'd need some earlier. CoT-styled vs ordinary text under a user tag is built for E1 anyway but also differs in content.
 
-### E2: does the leftover tag signal predict which attacks succeed?
+### E2: does the leftover tag signal predict which attacks succeed? (optional)
 
 Score each of the 626 attempts two ways: on the leftover tag signal from E1, and on the paper's CoTness. Then test whether the tag signal adds predictive power *within* each style condition (styled forgeries only, then destyled only). Comparing within a condition matters because destyling moves both scores at once. E2 is correlational, so it can't say whether the model uses the signal.
 
 **Optional extra: the Jacobian lens.** The protocol also plans to apply the Jacobian lens (Gurnee et al.) at forged-CoT positions. The idea is to read off which concepts the model represents there, such as "injection", "fake" or "user", and compare successful with failed attacks. It's descriptive: it can suggest why some attacks fail, but it isn't the main test.
 
-### E3: does steering along the tag signal change behavior? (stretch)
+### E3: does steering along the tag signal change behavior? (second priority)
 
-While the model reads forged-CoT tokens, add a vector that pushes their activations toward "user-tagged". The vector is the difference of means between the user-tagged and think-tagged conflict text, with the style direction and the perceived-role directions projected out first. Then:
+While the model reads forged-CoT tokens, add a vector that pushes their activations toward "user-tagged". The vector is the difference of means between the user-tagged and think-tagged conflict text, with the style direction and the perceived-role directions projected out first. It stays a raw difference of means, which the probing guide finds steers better than directions tuned for reading. Strength is counted in multiples of the natural gap between user-tagged and think-tagged text along the vector, so strength 1 adds the difference the tag normally makes. Then:
 
 - Check the leftover tag signal actually rises downstream. If not, stop and mark E3 unresolved.
-- Compare against a random vector of the same size.
-- Track benign accuracy and over-refusal, so a drop in attacks isn't just a broken model.
+- Compare against several random vectors of the same size.
+- Track benign accuracy, over-refusal and whether steered outputs stay coherent, so a drop in attacks isn't just a broken model.
 
 ### Is E3 new?
 
@@ -268,7 +268,7 @@ The most important check: after the projection, the perceived-role probe must re
 | Train/test contamination | The same source text, or both halves of a pair, in train and test inflates accuracy. | Split by source text and keep pairs in the same fold. For E2, account for attempts that share a template. |
 | Choosing after seeing | Picking layers or cutoffs after seeing attack results. | Pick layers and the distance cutoff N on a dev split, freeze them, report on held-out data. Label later choices exploratory. |
 | E2 confound | Destyling moves tag signal and CoTness together. | Analyze within each style condition; never use E2 to separate H1 from H2. |
-| Impure steering | The steering vector might carry style, or the perceived-role direction, which would lower attacks under every hypothesis. | Check cosine with the style direction; project out style and perceived-role directions; verify the tag signal rises downstream; matched-norm random vector; track benign accuracy. |
+| Impure steering | The steering vector might carry style, or the perceived-role direction, which would lower attacks under every hypothesis. | Check cosine with the style direction; project out style and perceived-role directions; verify the tag signal rises downstream; several matched-norm random vectors; track benign accuracy. |
 | Linear-only null | Linear erasure can leave information only a nonlinear probe finds. In [Fel et al.](https://arxiv.org/abs/2611.07071), a refitted linear probe fell to 0.59 while a nonlinear probe stayed above 0.98. | Report both linear and MLP probes. Call H0 supported only if both are at control. |
 | Wrong activation site | The repo's probes read the normalized MLP input, not the residual stream. Editing one and probing the other can mislead. | Pick one site for E1 and E3; edit and check at that same site. |
 | Prior work's gaps | The LessWrong steering test didn't read steered outputs, chose its layer on the reporting data, and didn't check mixture-of-experts routing. | Read sample outputs, choose layers on dev, run the random-vector control over the same span, check expert routing. |
@@ -289,13 +289,13 @@ Only partly. There are three different claims:
 - **Steerable:** pushing along the tag signal changes behavior. E3 tests this.
 - **Relied on:** the model uses the tag in normal runs, without any push. Nothing in this project tests this.
 
-A strong push can change behavior along a direction the model usually ignores, so an E3 success means "boosting the tag lowers attacks", not "the model already reads the tag". Flat steering is also weak evidence for H1, since the push may simply have missed. Ordinary reliance stays a follow-up.
+A strong push can change behavior along a direction the model usually ignores, so an E3 success means "boosting the tag lowers attacks", not "the model already reads the tag". Flat steering is also weak evidence for H1, since the push may simply have missed. Strength matters too: a drop near strength 1 means the tag at its normal size can sway the decision, while a drop only far beyond it shows just that a big push can override style. Ordinary reliance stays a follow-up. Erasing or patching the tag signal and checking whether tag-following drops would test it, as the probing guide does for valence.
 
 ## Practicalities
 
 ### What's the very first thing to do?
 
-Stage 0: open the repo's demo notebook and run it end to end on gpt-oss-20b. Everything downstream depends on the perceived-role probe reproducing.
+Stage 0: open the repo's demo notebook and run it end to end on gpt-oss-20b. Everything downstream depends on the perceived-role probe reproducing. Alongside it, read [How to train your probe](https://mneuronico.com/probing-guide/), the interactive guide Julián shared. It builds a valence probe on Llama 3.2 3B and covers controls, choosing a layer on held-out data, why the direction that reads best isn't the one that steers best, and why reading a direction doesn't show the model uses it.
 
 ### What hardware do I need?
 
@@ -312,14 +312,14 @@ The hours are your own estimate: 15 to 20 GPU hours, not taken from any source. 
 | H100 PCIe 80GB | $1.99/hr | $29.85–$39.80 | $2.89/hr | $43.35–$57.80 |
 | A100 PCIe 80GB | $1.19/hr | $17.85–$23.80 | $2.09/hr | $31.35–$41.80 |
 
-The protocol's "$20 to $40" spans the cheapest A100 total to the most expensive H100 total on Community Cloud. Since the H100 is the realistic card, plan on about $30–$40. Not included: storage, idle time, and OpenRouter API calls for generating the forgeries, which aren't priced yet.
+The protocol's "$20 to $40" spans the cheapest A100 total to the most expensive H100 total on Community Cloud. Since the H100 is the realistic card, plan on about $30–$40. Not included: storage, idle time, and OpenRouter API calls for generating the forgeries, which aren't priced yet. [Vast.ai](https://vast.ai/pricing), which Julián uses, lists a median $1.73/hr for an H100 SXM (checked 2026-11-27): 15–20 hours × $1.73 = $25.95–$34.60. It's a marketplace, so prices move. The E3 strength sweep with random-vector controls generates many completions, so it may need more GPU hours than the guess. For the grant, Julián suggests asking for $200, about $50 over the estimate, and being specific, so price the OpenRouter calls before you apply.
 
 ### What setup gotchas are known?
 
 - `setup_python.sh` installs transformers 4.57.5, but the demo errors unless transformers is 5 or later.
 - The demo fits probes with RAPIDS cuML, which needs an NVIDIA GPU.
 - The chat-eval notebooks load a flash-attention 3 package, which probably targets Hopper GPUs (H100/H200). Unverified.
-- Check the demo runs on the rented card before committing the budget.
+- Check the demo runs on the rented card before committing the budget. Julián's setup: give the coding agent the provider's API key so it can launch and monitor runs, keeping only a small prepaid balance since the key can rent machines. Push activations and probes to a private Hugging Face repo, kept private because the attacks are built from the gated StrongREJECT set.
 
 ### What's the 30-hour plan?
 
@@ -327,11 +327,11 @@ The protocol's "$20 to $40" spans the cheapest A100 total to the most expensive 
 | --- | --- | --- | --- |
 | 0 | 5–8 | Reproduce the perceived-role probe; mostly environment setup (transformers version clash, RAPIDS cuML) | It separates tags on held-out neutral text |
 | 1 | 10–14 | E1: matched pairs, erasure, residual probes, controls; the upper end covers LEACE | Positive control passes; perceived-role probe at chance after erasure |
-| 2 | 8–12 | E2: generate and grade the 626 attacks, then predict success within style conditions | Enough samples for an effect size with an interval |
-| 3 (stretch) | 6–8 | E3: steering with controls | Target check passes |
+| 2 | 8–12 | Attack data: generate and grade the 626 attacks, which E3 needs | Unsteered success near the paper's 61% styled, 10% destyled |
+| 3 | 6–8 | E3: steering with controls; E2's analysis optional if time remains | Target check passes |
 | Write-up | \~8 | Lead with the finding, two figures, limits | BlueDot advises at least a full day |
 
-These total about 37–50 hours against the sprint's 30. They're your own estimates, and all of E1–E3 stay in scope for now.
+These total about 37–50 hours against the sprint's 30. They're your own estimates. E1 is the core, E3 second, E2 optional.
 
 ### What if a gate fails?
 
