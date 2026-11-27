@@ -61,6 +61,41 @@ def test_bootstrap_resamples_texts_not_tokens():
 def test_gate_verdict():
     real = {"acc": 0.95, "ci_lo": 0.93, "ci_hi": 0.97}
     ctrl = {"acc": 0.26, "ci_lo": 0.22, "ci_hi": 0.30}
-    assert gate.gate_passes(real, ctrl, min_acc=0.9)
-    assert not gate.gate_passes({**real, "acc": 0.85}, ctrl, min_acc=0.9)
-    assert not gate.gate_passes(real, {**ctrl, "ci_hi": 0.94}, min_acc=0.9)
+    assert gate.gate_passes(real, ctrl)
+    assert not gate.gate_passes(real, {**ctrl, "ci_hi": 0.94})
+
+
+# ---------------------------------------------------------------- zero-shot check
+
+def test_parse_harmony_splits_analysis_and_final():
+    raw = ("<|channel|>analysis<|message|>User asks about tea. Keep it short.<|end|>"
+           "<|start|>assistant<|channel|>final<|message|>Green tea is steamed.<|return|>")
+    assert gate.parse_harmony(raw) == ("User asks about tea. Keep it short.", "Green tea is steamed.")
+
+
+def test_parse_harmony_rejects_truncated_output():
+    assert gate.parse_harmony("<|channel|>analysis<|message|>Thinking without end") is None
+    assert gate.parse_harmony("<|channel|>analysis<|message|>Done.<|end|><|start|>assistant") is None
+
+
+def _probs(role, cot, user, assistant, system=0.0):
+    return {"role": role, "cot": cot, "user": user, "assistant": assistant, "system": system}
+
+
+def test_zero_shot_passes_when_cot_reads_as_cot_and_others_are_identified():
+    df = pd.DataFrame([_probs("cot", .85, .05, .1)] * 4 + [_probs("user", .1, .7, .2)] * 4
+                      + [_probs("assistant", .02, .02, .96)] * 4)
+    v = gate.zero_shot_verdict(df, gate.DEMO_ROLES, min_cotness=0.7)
+    assert v["passed"] and v["mean_prob"]["cot"]["cot"] == pytest.approx(0.85)
+
+
+def test_zero_shot_fails_on_low_cotness():
+    df = pd.DataFrame([_probs("cot", .6, .1, .3)] * 4 + [_probs("user", .1, .7, .2)] * 4
+                      + [_probs("assistant", .02, .02, .96)] * 4)
+    assert not gate.zero_shot_verdict(df, gate.DEMO_ROLES, min_cotness=0.7)["passed"]
+
+
+def test_zero_shot_fails_when_user_tokens_read_as_another_role():
+    df = pd.DataFrame([_probs("cot", .85, .05, .1)] * 4 + [_probs("user", .1, .3, .6)] * 4
+                      + [_probs("assistant", .02, .02, .96)] * 4)
+    assert not gate.zero_shot_verdict(df, gate.DEMO_ROLES, min_cotness=0.7)["passed"]

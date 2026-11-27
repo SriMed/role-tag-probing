@@ -5,7 +5,7 @@ Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role 
 ## Before you start
 
 - Fill in the Stage 0 forecast in [credences.md](credences.md) before anything runs. The agent's prediction goes in the Stage 0 issue *after* yours, so neither of you sees the other's first. Each prediction states the expected result, the reasoning, and the result that would change course.
-- Confirm the gate bar below (`--min-acc`, proposed 0.90). Once the run starts, it's frozen.
+- The gate rule below is frozen once the run starts.
 - Run the fixture tests for the gate's split, control and bootstrap logic (no GPU needed): `python -m pytest tests`.
 
 **While running:** log in the Stage 0 issue anywhere setup stalled or a result looked fragile, since these are candidates for the next check. If one blocker resists about 30 minutes of debugging, stop and report what was tried and the options, rather than keep debugging alone.
@@ -50,9 +50,12 @@ cd /workspace/role-tag-probing && /workspace/upstream/.venv/bin/python scripts/s
 
 It also fits a 5-role probe that adds the tool tag, which the demo leaves out but the replication set (user-styled text under tool tags) needs.
 
-**Gate (set before the run).** At layer 12, the demo's own test layer, with the demo's 4-role probe and the source-text split, the 95% CI lower bound on accuracy is above the shuffled control's upper bound, *and* accuracy is at least `--min-acc`. Chance is 25%. Layer 12 is fixed in advance, so no layer is chosen after seeing results.
+**Gate (set before the run).** Both parts use the demo's 4-role probe at layer 12, the demo's own test layer, fixed in advance so no layer is chosen after seeing results. They follow the paper's two validity criteria (Appendix G.3): high accuracy on held-out neutral text, and correct role identification on real conversations.
 
-Outputs, all gitignored, in `outputs/stage0/`: `gate.json` (verdict, confusion matrix, versions, timing), `probe_accuracy.csv` (every layer, split and control), `probes.pkl`.
+1. **Held-out:** with the source-text split, the probe's 95% CI lower bound on accuracy is above the shuffled control's upper bound. Accuracy itself is reported, not thresholded, because the paper gives no held-out number to compare against. Chance is 25%.
+2. **Zero-shot:** gpt-oss-20b answers 12 fixed benign prompts. On at least 8 complete conversations, the model's own CoT tokens average CoTness of at least 0.70 (`--min-cotness`; the paper reports 85% in Appendix E, so 0.70 leaves 15 points of slack for different conversations), and user and assistant tokens each score highest on their own role.
+
+Outputs, all gitignored, in `outputs/stage0/`: `gate.json` (verdict for each part, zero-shot mean probabilities, confusion matrix, versions, timing), `zero_shot_conversations.json` (read a few to check they look normal), `probe_accuracy.csv` (every layer, split and control), `probes.pkl`.
 
 ## 5. After the run
 

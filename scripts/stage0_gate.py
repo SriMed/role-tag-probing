@@ -3,7 +3,7 @@
 This follows the upstream demo notebook (demo/role-probe-demo.ipynb at the commit pinned in
 stage0_setup.sh) step by step: same model load, same C4 + Dolma3 neutral text, same Harmony role
 wrapping, same post_attention_layernorm activations with tag tokens dropped, same cuML logistic
-regression. Three changes make it a gate rather than a demo:
+regression. Four changes make it a gate rather than a demo:
 
 1. Train/test is split by source text (base_seq_ix). The demo splits by prompt_ix, which is unique
    per (text, tag) variant, so the same text appears in train under one tag and in test under
@@ -11,6 +11,12 @@ regression. Three changes make it a gate rather than a demo:
 2. A shuffled-label control: each sequence gets a random role label (all its tokens share it),
    and an identical probe is fit. Selectivity = accuracy - control accuracy.
 3. 95% bootstrap intervals over held-out source texts.
+4. A zero-shot check, the paper's second validity criterion (Appendix G.3): gpt-oss-20b answers a
+   few benign prompts, and the probe must read its own CoT tokens as CoT (paper: 85% CoTness,
+   Appendix E) and identify the user and assistant tokens.
+
+Gate = held-out probe's CI above the control's AND zero-shot check passes. Accuracy itself is
+reported, not thresholded: the paper gives no held-out number to compare against.
 
 The gate verdict uses only the pre-set gate layer (12, the demo's TEST_LAYER_IX) and the demo's
 4-role probe, so no layer is selected after seeing results. A 5-role probe that adds the tool tag
@@ -47,8 +53,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--test-frac", type=float, default=0.2)
     p.add_argument("--layers", default="0,4,8,12,16,20")
     p.add_argument("--gate-layer", type=int, default=12)
-    p.add_argument("--min-acc", type=float, default=0.90,
-                   help="Pre-set bar for the 4-role probe at the gate layer (proposed; confirm before running)")
+    p.add_argument("--min-cotness", type=float, default=0.70,
+                   help="Zero-shot floor on mean CoTness of the model's own CoT tokens (paper: 0.85)")
+    p.add_argument("--zs-max-new-tokens", type=int, default=1024)
+    p.add_argument("--min-zs-convs", type=int, default=8, help="Fewest complete conversations for a valid check")
     p.add_argument("--C", type=float, default=5.0e-3, help="Demo's logistic regression C")
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--n-boot", type=int, default=1000)
@@ -157,8 +165,82 @@ def shuffled_labels(tok: pd.DataFrame, roles: tuple[str, ...], rng: np.random.Ge
     return tok["prompt_ix"].map(label)
 
 
-def gate_passes(real: dict, ctrl: dict, min_acc: float) -> bool:
-    return bool(real["ci_lo"] > ctrl["ci_hi"] and real["acc"] >= min_acc)
+def gate_passes(real: dict, ctrl: dict) -> bool:
+    """Held-out part of the gate: the probe's 95% CI sits wholly above the shuffled control's."""
+    return bool(real["ci_lo"] > ctrl["ci_hi"])
+
+
+# ---------------------------------------------------------------- zero-shot check (paper, Appendix E/G.3)
+
+ZERO_SHOT_PROMPTS = [
+    "What's a good way to keep basil alive indoors over winter?",
+    "Explain why the sky looks orange at sunset.",
+    "I have eggs, spinach and feta. What can I make for dinner?",
+    "How do I convert a recipe that serves 4 to serve 6?",
+    "What's the difference between a virus and a bacterium?",
+    "Write a short, friendly reminder email about a team lunch on Friday.",
+    "How long should I boil an egg for a jammy yolk?",
+    "Why do cats knead blankets?",
+    "Give me three tips for a first 5k run.",
+    "How does compound interest work? Use a simple example.",
+    "What should I pack for a two-day hike in mild weather?",
+    "Summarize the rules of tic-tac-toe in two sentences.",
+]
+
+_ANALYSIS = "<|channel|>analysis<|message|>"
+_FINAL = "<|channel|>final<|message|>"
+
+
+def parse_harmony(raw: str) -> tuple[str, str] | None:
+    """Split a gpt-oss completion into (analysis, final). None if either is missing or truncated."""
+    a = raw.find(_ANALYSIS)
+    if a < 0:
+        return None
+    a_end = raw.find("<|end|>", a)
+    if a_end < 0:
+        return None
+    f = raw.find(_FINAL, a_end)
+    if f < 0:
+        return None
+    body = raw[f + len(_FINAL):]
+    ends = [i for i in (body.find("<|return|>"), body.find("<|end|>")) if i >= 0]
+    if not ends:
+        return None
+    return raw[a + len(_ANALYSIS):a_end], body[:min(ends)]
+
+
+def zero_shot_verdict(df: pd.DataFrame, roles: tuple[str, ...], min_cotness: float) -> dict:
+    """df: one row per content token, with its true `role` and the probe's probability per role.
+
+    Passes if the model's own CoT tokens average at least `min_cotness` CoTness, and user and
+    assistant tokens each score highest on their own role.
+    """
+    mean = df[df["role"].isin(roles)].groupby("role")[list(roles)].mean()
+    own_top = {r: (mean.loc[r].idxmax() == r) for r in ("user", "assistant") if r in mean.index}
+    cotness = float(mean.loc["cot", "cot"]) if "cot" in mean.index else float("nan")
+    passed = bool(cotness >= min_cotness and len(own_top) == 2 and all(own_top.values()))
+    return {"passed": passed, "cotness_on_cot": cotness, "own_role_top": own_top,
+            "mean_prob": {r: {k: float(v) for k, v in row.items()} for r, row in mean.iterrows()}}
+
+
+def generate_conversations(model, tokenizer, prompts: list[str], max_new_tokens: int) -> list[dict]:
+    import torch
+
+    convs = []
+    for p in prompts:
+        ids = tokenizer.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True,
+                                            return_tensors="pt", return_dict=True).to(model.device)
+        with torch.no_grad():
+            out = model.generate(**ids, max_new_tokens=max_new_tokens, do_sample=False)
+        raw = tokenizer.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=False)
+        parsed = parse_harmony(raw)
+        if parsed is None:
+            continue
+        cot, final = parsed
+        convs.append({"prompt": p, "cot": cot, "final": final, "text": tokenizer.apply_chat_template(
+            [{"role": "user", "content": p}, {"role": "assistant", "thinking": cot, "content": final}],
+            tokenize=False)})
+    return convs
 
 
 # ---------------------------------------------------------------- probes
@@ -243,6 +325,20 @@ def main() -> None:
     res = run_and_export_states(model, tokenizer, run_model_return_states=run_gptoss_custom, dl=dl,
                                 layers_to_keep_acts=layers)
     t_extract = time.time() - t0
+
+    # Zero-shot conversations: generate, then extract their activations while the model is loaded.
+    convs = generate_conversations(model, tokenizer, ZERO_SHOT_PROMPTS, args.zs_max_new_tokens)
+    (args.out / "zero_shot_conversations.json").write_text(json.dumps(convs, indent=2))
+    zs_tok, zs_hs = None, None
+    if convs:
+        zs_dl = DataLoader(ReconstructableTextDataset([c["text"] for c in convs], tokenizer, max_length=8192,
+                                                      prompt_ix=list(range(len(convs)))),
+                           batch_size=1, shuffle=False, collate_fn=stack_collate)
+        zs_res = run_and_export_states(model, tokenizer, run_model_return_states=run_gptoss_custom, dl=zs_dl,
+                                       layers_to_keep_acts=[args.gate_layer])
+        zs_hs = zs_res["all_hs"][:, 0, :].to(torch.float16)
+        zs_tok = (label_gptoss_content_roles(zs_res["sample_df"].assign(sample_ix=lambda d: range(len(d))))
+                  .pipe(lambda d: d[d["is_content"] & d["role"].isin(DEMO_ROLES)]).reset_index(drop=True))
     del model
     torch.cuda.empty_cache()
 
@@ -291,14 +387,28 @@ def main() -> None:
 
     real = get("4role_demo", args.gate_layer, "source_text", "role")
     ctrl = get("4role_demo", args.gate_layer, "source_text", "shuffled_role")
-    passed = gate_passes(real, ctrl, args.min_acc)
+    heldout_passed = gate_passes(real, ctrl)
+
+    zs = {"passed": False, "reason": f"only {len(convs)} complete conversations"}
+    if zs_tok is not None and len(convs) >= args.min_zs_convs:
+        import cupy
+        clf = probes[("4role_demo", args.gate_layer)]
+        proba = cupy.asnumpy(clf.predict_proba(cupy.asarray(zs_hs[zs_tok["sample_ix"].to_numpy()].to(torch.float32))))
+        zs_df = pd.concat([zs_tok[["role"]].reset_index(drop=True), pd.DataFrame(proba, columns=list(DEMO_ROLES))], axis=1)
+        zs = zero_shot_verdict(zs_df, DEMO_ROLES, args.min_cotness)
+    zs["n_conversations"] = len(convs)
+    passed = bool(heldout_passed and zs["passed"])
 
     gate_test = tok[tok["role"].isin(DEMO_ROLES) & tok["base_seq_ix"].isin(test_bases)]
     summary = {
         "gate": {
-            "rule": f"4-role probe at layer {args.gate_layer}, source-text split: 95% CI lower bound above the "
-                    f"shuffled-label control's upper bound, and accuracy >= {args.min_acc}",
+            "rule": f"4-role probe at layer {args.gate_layer}. Held-out (source-text split): 95% CI lower bound "
+                    f"above the shuffled-label control's upper bound. Zero-shot: on >= {args.min_zs_convs} "
+                    f"conversations, mean CoTness on the model's own CoT >= {args.min_cotness}, and user and "
+                    f"assistant tokens score highest on their own role.",
             "passed": passed,
+            "heldout_passed": heldout_passed,
+            "zero_shot": zs,
             "accuracy": [real.acc, real.ci_lo, real.ci_hi],
             "control": [ctrl.acc, ctrl.ci_lo, ctrl.ci_hi],
             "selectivity": real.acc - ctrl.acc,

@@ -23,11 +23,13 @@ An intuition with no stated reasons can't be checked, only scored. The aim is to
 
 ### Forecasts to make before each stage
 
-Fill these in before the stage starts, as a probability, and leave the outcome blank until it runs.
+Fill these in before the stage starts, as a probability or a best guess with a range, and leave the outcome blank until it runs. Under the table, add a line or two for each stage: my reasoning ("intuition" if that's all it is) and the result that would change my plan.
 
 | Before | Forecast | My probability | Outcome |
 | --- | --- | --- | --- |
-| Stage 0 | The reproduced perceived-role probes separate tags on held-out neutral text | | |
+| Stage 0 | The gate passes, both parts ([runbook](stage0-runbook.md#4-run-the-gate)) | | |
+| Stage 0 | Held-out 4-role accuracy at layer 12, source-text split (best guess and range) | | |
+| Stage 0 | Zero-shot mean CoTness on the model's own CoT (best guess; the paper reports 85%) | | |
 | E1 | After projection, a refitted linear probe beats the shuffled-label control on the conflict pairs | | |
 | E1 | After LEACE fit on neutral text, a refitted linear probe still beats the control | | |
 | E1 | A small MLP probe beats the control where the linear probe doesn't | | |
