@@ -4,7 +4,7 @@ A BlueDot Technical AI Safety Project Sprint project, advised by Julián Szeresz
 
 [Ye, Cui and Hadfield-Menell](https://arxiv.org/abs/2603.12277) show that prompt injection works because models infer who is speaking from how text *sounds*, not from its role tag. This project asks what happens to the tag underneath: on gpt-oss-20b, when tag and style conflict, is tag information still decodable once the paper's perceived-role directions are removed, and can that signal sway the model's compliance decision? The answer decides whether lighter fixes (fine-tuning, inference-time steering) can work, or whether the fix has to be architectural.
 
-**Status:** protocol drafted; nothing run yet. The cost pilot script is written but hasn't run, because the OpenRouter account has no credits yet.
+**Status:** protocol drafted and prior credences recorded; nothing run yet. Stage 0 scripts are ready and waiting on a rented H100. The cost pilot script is written but hasn't run, because the OpenRouter account has no credits yet.
 
 ## Documents
 
@@ -12,6 +12,8 @@ A BlueDot Technical AI Safety Project Sprint project, advised by Julián Szeresz
 | --- | --- | --- |
 | [docs/faq.md](docs/faq.md) | People getting up to speed | Dependency-ordered walkthrough: the paper, vocabulary, hypotheses, experiments, traps, cost, and likely supervisor questions. Start here. |
 | [docs/protocol.md](docs/protocol.md) | Everyone | The full research protocol: scientific case, related work, design checks, run instructions, 30-hour plan, risks. Source of truth. |
+| [docs/credences.md](docs/credences.md) | The researcher | Prior H0/H1/H2 credences (frozen), forecasts to make before each stage, and an update log. |
+| [docs/stage0-runbook.md](docs/stage0-runbook.md) | Whoever runs Stage 0 | Steps to reproduce the perceived-role probes on a rented H100, with the gate set in advance. Uses [scripts/stage0_setup.sh](scripts/stage0_setup.sh) and [scripts/stage0_gate.py](scripts/stage0_gate.py). |
 | [scripts/pilot_costs.py](scripts/pilot_costs.py) | Whoever runs Stage 2 | Runs a few StrongREJECT prompts through the forgery pipeline and logs OpenRouter's real token counts and cost per call, to replace the FAQ's guessed costs. Usage is in its docstring. |
 | [AGENTS.md](AGENTS.md) | AI coding agents | Hard rules and gotchas for running the experiments. `CLAUDE.md` links to it. |
 
