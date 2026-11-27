@@ -293,7 +293,7 @@ A strong push can change behavior along a direction the model usually ignores, s
 
 ### What am I assuming, and how will I check it?
 
-Sixteen assumptions, grouped by what they're about. ⚠ marks the four that could end the project or change the budget: 1, 8, 10 and 14. Run their checks first.
+Sixteen assumptions, grouped by what they're about. ⚠ marks the four that could end the project or change the budget: 1, 8, 10 and 14. The next answer orders the checks.
 
 **The existing work**
 
@@ -323,11 +323,32 @@ Sixteen assumptions, grouped by what they're about. ⚠ marks the four that coul
 15. **Hidden reasoning tokens dominate the API cost, and the low and mid estimates are guesses.** A visible forgery is only about 170 tokens. Token counts used OpenAI's tokenizer, so Gemini's may differ by 10–15%. The 800 benign and over-refusal grading calls are an assumed prompt set. *Check:* run `scripts/pilot_costs.py` on 20 prompts (about $1–3) once credits are added.
 16. **With less funding, the project still answers part of the question.** E1 needs no API calls, so it survives a cut. *Might fail:* without E3, a positive E1 shows the tag is still readable after erasure, not that the model uses it. *Check:* none needed; say this plainly if scope shrinks.
 
+### What should I test first?
+
+Test first whatever is most likely to fail per hour it takes to check. That is [Steinhardt's rule](https://cs.stanford.edu/~jsteinhardt/ResearchasaStochasticDecisionProcess.html) for a project where every step must work: rank checks by chance of failure ÷ hours to check. The ⚠ marks above rank by damage, not by speed, so a slow ⚠ check can wait behind a fast unmarked one. The chances and hours below are my guesses; replace them as evidence comes in.
+
+| Check | Assumptions it tests | Chance it fails (guess) | Hours (guess) | Failure per hour |
+| --- | --- | --- | --- | --- |
+| 20-prompt cost pilot (`scripts/pilot_costs.py`) | 2 and 15, plus an early read on 4, 14 and 1 | about 30% | 1–2 | about 0.2 |
+| Search papers citing the role-confusion paper | 3 | about 10% | 1–2 | about 0.07 |
+| Stage 0: reproduce the perceived-role probes | Everything downstream | about 30% | 5–8 | about 0.05 |
+| E1 pilot | 8 | about 40% | about 10 | about 0.04, after Stage 0 |
+| Stage 2 gate (626 attacks) | 1 and 14 | about 25% | 8–12 | about 0.03 |
+
+The order that follows:
+
+1. **Run the cost pilot as soon as OpenRouter has credits.** It costs $1–3 and tests several assumptions at once, including whether capped thinking still yields working forgeries. It calls gpt-oss-20b through OpenRouter rather than the rented GPU, so its attack rate is only a rough read on assumption 1.
+2. **Do the literature search while waiting for credits.** It costs nothing, and being scooped is the one failure that ends the project outright.
+3. **Then Stage 0, then E1 and the Stage 2 gate.** Assumption 8 matters most, but its check needs Stage 0 first.
+4. **Assumption 10 has no early check.** It is protected by the E3 design (strength measured against the natural gap, random directions, benign tasks), not by a pilot.
+
+Failing early is cheap: if capped forgeries stop working, the pilot shows it for about $3 instead of the Stage 2 gate's $37.
+
 ## Practicalities
 
 ### What's the very first thing to do?
 
-Stage 0: open the repo's demo notebook and run it end to end on gpt-oss-20b. Everything downstream depends on the perceived-role probe reproducing. Alongside it, read [How to train your probe](https://mneuronico.com/probing-guide/), an interactive probing guide. It builds a valence probe on Llama 3.2 3B and covers controls, choosing a layer on held-out data, why the direction that reads best isn't the one that steers best, and why reading a direction doesn't show the model uses it.
+Stage 0 is the first substantial stage: open the repo's demo notebook and run it end to end on gpt-oss-20b. Two cheap checks come before or alongside it, the cost pilot and the literature search (see What should I test first?). Everything downstream depends on the perceived-role probe reproducing. Alongside it, read [How to train your probe](https://mneuronico.com/probing-guide/), an interactive probing guide. It builds a valence probe on Llama 3.2 3B and covers controls, choosing a layer on held-out data, why the direction that reads best isn't the one that steers best, and why reading a direction doesn't show the model uses it.
 
 ### What hardware do I need?
 
