@@ -2,7 +2,7 @@
 
 A BlueDot Technical AI Safety Project Sprint project, advised by Julián Szereszewski.
 
-[Ye, Cui and Hadfield-Menell](https://arxiv.org/abs/2603.12277) show that prompt injection works because models infer who is speaking from how text *sounds*, not from its role tag. This project asks what happens to the tag underneath: on gpt-oss-20b, when tag and style conflict, is tag information still decodable once the paper's perceived-role directions are removed, and does the model's decision use it? The answer decides whether lighter fixes (fine-tuning, inference-time steering) can work, or whether the fix has to be architectural.
+[Ye, Cui and Hadfield-Menell](https://arxiv.org/abs/2603.12277) show that prompt injection works because models infer who is speaking from how text *sounds*, not from its role tag. This project asks what happens to the tag underneath: on gpt-oss-20b, when tag and style conflict, is tag information still decodable once the paper's perceived-role directions are removed, and can that signal sway the model's compliance decision? The answer decides whether lighter fixes (fine-tuning, inference-time steering) can work, or whether the fix has to be architectural.
 
 **Status:** protocol drafted; nothing run yet.
 
@@ -20,5 +20,6 @@ The protocol and FAQ are copies of live Claude Docs, which may be newer: [protoc
 
 1. **Stage 0:** reproduce the paper's perceived-role probes with its [demo notebook](https://role-confusion.github.io).
 2. **E1:** project the perceived-role directions out of matched tag-swap pairs and probe what's left (linear + MLP, with controls).
-3. **E2:** test whether the leftover tag signal predicts CoT Forgery success, within each style condition.
-4. **E3 (stretch):** steer along the tag-only signal to separate "present but unused" (H1) from "used but outweighed" (H2).
+3. **Attack data:** generate and grade the CoT Forgery attacks, checking unsteered success against the paper's.
+4. **E3 (second priority):** steer along the tag-only signal to separate "present but unused" (H1) from "used but outweighed" (H2).
+5. **E2 (optional):** test whether the leftover tag signal predicts attack success, within each style condition, on the same attacks.
