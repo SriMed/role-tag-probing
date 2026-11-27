@@ -36,7 +36,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | Stage 2 | Unsteered styled attack success lands within 10 points of the paper's 61% | | |
 | E3 | Steering at strength 1 lowers styled attack success more than every random direction does | | |
 
-**Stage 0, recorded 2026-11-27.** Reasoning: the paper's estimates. Its probes work, and it reports 85% CoTness; it gives no held-out accuracy, so 90% is a guess. Would change my plan: a result statistically different from these expectations, meaning a 95% interval that excludes 90% accuracy or 85% CoTness.
+**Stage 0, recorded 2026-11-27.** Reasoning: the paper's estimates. Its probes work, and it reports 85% CoTness; it gives no held-out accuracy, so 90% is a guess. Would change my plan: held-out accuracy below 0.80 means I distrust the probes and check the pipeline (token counts per role, padding positions, labelling) before Stage 1, even if the gate passed. If zero-shot passes the gate but its 95% interval sits wholly below 0.85, I record it as a weaker reproduction than the paper's and carry on to E1. A gate fail stops the stage, as the runbook says. (First phrased as "statistically different from these expectations"; sharpened the same day, before any run, because a narrow interval would almost always differ from a point guess.)
 
 At the end, score the prior and each forecast (a Brier score, the squared gap between probability and outcome, is enough), and write one line on what the misses have in common.
 
