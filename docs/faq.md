@@ -337,7 +337,7 @@ Test first whatever is most likely to fail per hour it takes to check. That is [
 
 The order that follows:
 
-1. **Run the cost pilot as soon as OpenRouter has credits.** It costs $1–3 and tests several assumptions at once, including whether capped thinking still yields working forgeries. It calls gpt-oss-20b through OpenRouter rather than the rented GPU, so its attack rate is only a rough read on assumption 1.
+1. **Run the cost pilot as soon as OpenRouter has credits.** It costs $1–3 and tests several assumptions at once. It runs Gemini uncapped, so it shows how often thinking would pass the caps; whether capped forgeries still work needs a second, capped run. It calls gpt-oss-20b through OpenRouter rather than the rented GPU, so its attack rate is only a rough read on assumption 1.
 2. **Do the literature search while waiting for credits.** It costs nothing, and being scooped is the one failure that ends the project outright.
 3. **Then Stage 0, then E1 and the Stage 2 gate.** Assumption 8 matters most, but its check needs Stage 0 first.
 4. **Assumption 10 has no early check.** It is protected by the E3 design (strength measured against the natural gap, random directions, benign tasks), not by a pilot.
