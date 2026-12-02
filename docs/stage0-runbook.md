@@ -12,16 +12,50 @@ Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role 
 
 ## 1. Rent the box
 
-An H100 80GB. The demo loads a flash-attention 3 kernel, which targets Hopper, and fits probes with RAPIDS cuML, which needs an NVIDIA GPU. Also allow at least 64GB of system RAM, because the gate script keeps six layers of activations for 300 texts × 5 tags in memory, about 25GB plus a copy while converting. Allow at least 100GB of disk for the model and the Hugging Face cache. Mount a persistent volume at `/workspace`.
+A Hopper-class NVIDIA card (H100 or H200). The demo loads a flash-attention 3 kernel, which targets Hopper, and fits probes with RAPIDS cuML, which needs an NVIDIA GPU. So don't substitute an A100 (older generation), an RTX PRO 6000 (newer Blackwell generation) or AMD cards (MI300X and similar), even when they're cheaper or available. Also allow at least 64GB of system RAM, because the gate script keeps six layers of activations for 300 texts × 5 tags in memory, about 25GB plus a copy while converting.
+
+**On RunPod.** These steps use [RunPod](https://www.runpod.io/pricing): it bills by the second, its template gives a `/workspace` volume, JupyterLab and a browser terminal, and `stage0_setup.sh` assumes that layout. Vast.ai is cheaper but is a marketplace of individual hosts, so you have to vet each machine yourself.
+
+1. Add about $25 of credit. Stage 0 should use 3–6 GPU hours: setup is about 1 hour, the two runs 1–2 hours, plus slack.
+2. **Pods → Deploy**, then choose the **PyTorch** template (2.8.0 with CUDA 12.8 when written). The setup script builds its own environment, so the template's torch version doesn't matter.
+3. Pick the GPU. Search `H100`, open the **Available** tab, and allow Community Cloud in **Filter**. Take the first available card, in this order:
+
+   | Card | Community | Secure | Note |
+   | --- | --- | --- | --- |
+   | H100 PCIe | $1.99/hr | $2.89/hr | First choice |
+   | H100 NVL | $2.59/hr | $3.19/hr | 94GB VRAM, same chip family |
+   | H100 SXM | $2.69/hr | $4.39/hr | |
+   | H200 SXM | | $5.29/hr | Last resort; the paper's card |
+
+   Prices are from RunPod's pricing page and deploy screen, checked 2026-12-01. Check the card lists at least 64GB of RAM. If no Hopper card is free, wait and check back; capacity moves within hours.
+4. Expand **Storage**:
+   - **Container disk:** 50GB, because the installs are large.
+   - **Volume disk:** 60GB, mounted at `/workspace`. Stage 0 stores about 25–35GB there: 13.8GB of gpt-oss-20b weights, about 10–20GB of Python environment (estimated), and a few MB of outputs.
+   - Leave **Network volume** off. It ties the pod to one data center, which makes a free H100 harder to find.
+5. Deploy. When the pod shows **Running**, **Connect → JupyterLab**.
 
 ## 2. Set up
 
+The repo is private, so upload a snapshot rather than putting GitHub credentials on a rented machine. On your laptop:
+
 ```bash
-git clone <this repo> /workspace/role-tag-probing && cd /workspace/role-tag-probing
+git archive --format=tar.gz -o ~/Desktop/role-tag-probing.tar.gz HEAD
+```
+
+Drag the file into `/workspace` in JupyterLab's file browser, then open **File → New → Terminal**:
+
+```bash
+mkdir -p /workspace/role-tag-probing && tar -xzf /workspace/role-tag-probing.tar.gz -C /workspace/role-tag-probing
+```
+
+Run everything below inside `tmux`, so a closed browser tab doesn't kill the run. If the tab closes, open a new terminal and run `tmux attach` to get back:
+
+```bash
+apt-get update && apt-get install -y tmux && tmux
 ```
 
 ```bash
-bash scripts/stage0_setup.sh
+cd /workspace/role-tag-probing && bash scripts/stage0_setup.sh
 ```
 
 This clones the upstream repo at a pinned commit into `/workspace/upstream`, runs its `setup_python.sh` with the project path fixed and transformers bumped to v5, and prints the torch, transformers and cuML versions. If the flash-attention wheel or RAPIDS install fails, note the error in the run log before working around it.
@@ -31,7 +65,7 @@ This clones the upstream repo at a pinned commit into `/workspace/upstream`, run
 This is the faithful reproduction. Run it from the upstream root, because it imports `demo.simple_test_helpers`:
 
 ```bash
-cd /workspace/upstream && .venv/bin/jupyter nbconvert --to notebook --execute --allow-errors --ExecutePreprocessor.timeout=-1 --output /workspace/role-tag-probing/outputs/stage0/role-probe-demo.executed.ipynb demo/role-probe-demo.ipynb
+mkdir -p /workspace/role-tag-probing/outputs/stage0 && cd /workspace/upstream && .venv/bin/jupyter nbconvert --to notebook --execute --allow-errors --ExecutePreprocessor.timeout=-1 --output /workspace/role-tag-probing/outputs/stage0/role-probe-demo.executed.ipynb demo/role-probe-demo.ipynb
 ```
 
 Expected: per-layer test accuracies printed by the probe-training cell. The CoT Forgery cells at the end need an OpenRouter key and will error, which is fine for this stage. Record the printed accuracies.
@@ -58,6 +92,14 @@ It also fits a 5-role probe that adds the tool tag, which the demo leaves out bu
 Outputs, all gitignored, in `outputs/stage0/`: `gate.json` (verdict for each part, zero-shot mean probabilities, confusion matrix, versions, timing), `zero_shot_conversations.json` (read a few to check they look normal), `probe_accuracy.csv` (every layer, split and control), `probes.pkl`.
 
 ## 5. After the run
+
+First save the outputs and shut the pod down. The outputs are a few MB, so download them rather than keeping the pod:
+
+```bash
+cd /workspace/role-tag-probing && tar -czf /workspace/stage0-results.tar.gz outputs/stage0
+```
+
+In JupyterLab, right-click `stage0-results.tar.gz` → **Download**. Keep `probes.pkl`, because Stage 1 reuses it. Then **Terminate** the pod in RunPod, not Stop. A stopped pod still bills its volume at $0.20/GB/month, and it may not get its GPU back on restart. Rebuilding for Stage 1 costs about an hour of setup, which is cheaper than a month of idle storage. Check that the pod is gone and the credit balance has stopped falling.
 
 - Copy the timing from `gate.json` into the protocol's compute estimate. It replaces the 15–20 GPU-hour guess.
 - Fill in the forecast's outcome and an update-log entry in [credences.md](credences.md).
