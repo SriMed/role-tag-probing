@@ -9,7 +9,9 @@
 #      narrow range (5.24 wants 0.18.x), which would break the flash-attention-3 load;
 #   3. RAPIDS cudf/cuml move from 25.9.* to 25.10.*: RAPIDS has no 25.9 release, so the
 #      upstream pin can't install (checked against pypi.org and pypi.nvidia.com on 2026-12-01;
-#      the patched set resolves for linux x86_64 / Python 3.12).
+#      the patched set resolves for linux x86_64 / Python 3.12);
+#   4. scikit-learn is pinned to 1.7.2 after the upstream installs, because cuML 25.10 fails to
+#      import with scikit-learn >= 1.8 (found on the first H200 run, 2026-12-02).
 # It also downloads the gpt-oss-20b weights in the background while packages install, into the
 # cache both the notebook and the gate script read (/workspace/hf), so no GPU time waits on them.
 #
@@ -60,6 +62,12 @@ grep -q "$TRANSFORMERS_SPEC" "$PATCHED" || { echo "transformers patch failed"; e
 grep -q "cuml-cu12==$RAPIDS_SPEC" "$PATCHED" || { echo "RAPIDS patch failed"; exit 1; }
 
 bash "$PATCHED"
+
+# cuML 25.10 imports a scikit-learn private API removed in 1.8 (BaseEstimator._get_default_requests),
+# and the unpinned install pulls the newest scikit-learn (1.9.1 on 2026-12-02), so pin it below 1.8.
+PATH="$HOME/.local/bin:$PATH" uv pip install --python "$UPSTREAM_DIR/.venv/bin/python" "scikit-learn==1.7.2"
+# The demo streams allenai/dolma3_mix, whose shards are .zst; fsspec needs zstandard to read them.
+PATH="$HOME/.local/bin:$PATH" uv pip install --python "$UPSTREAM_DIR/.venv/bin/python" zstandard
 
 PY="$UPSTREAM_DIR/.venv/bin/python"
 "$PY" - <<'EOF'
