@@ -34,6 +34,8 @@ A Hopper-class NVIDIA card (H100 or H200). The demo loads a flash-attention 3 ke
    - Leave **Network volume** off. It ties the pod to one data center, which makes a free H100 harder to find.
 5. Deploy. When the pod shows **Running**, **Connect → JupyterLab**.
 
+**With the RunPod Claude Code plugin** (`runpod@runpod`, signed in through `/mcp`), the agent can do steps 1–5 itself: create the pod with a CUDA floor of 12.8, push the repo (about 50KB) and run commands through `exec-pod`, and terminate the pod. `exec-pod` waits at most 25 seconds per call, so start long steps with `nohup … > log 2>&1 &` and poll the log. Capacity filtered to exactly CUDA 12.8 can read "Out" while hosts with newer drivers (13.x) have stock; those run the 12.8 template fine. The agent asks before every create or terminate.
+
 ## 2. Set up
 
 The repo is private, so upload a snapshot rather than putting GitHub credentials on a rented machine. On your laptop:
@@ -58,7 +60,7 @@ apt-get update && apt-get install -y tmux && tmux
 cd /workspace/role-tag-probing && bash scripts/stage0_setup.sh
 ```
 
-This clones the upstream repo at a pinned commit into `/workspace/upstream`, runs its `setup_python.sh` with the project path fixed and transformers bumped to v5, and prints the torch, transformers and cuML versions. If the flash-attention wheel or RAPIDS install fails, note the error in the run log before working around it.
+This clones the upstream repo at a pinned commit into `/workspace/upstream`, runs its `setup_python.sh` with the project path fixed, transformers bumped to v5 and RAPIDS moved from the nonexistent 25.9 to 25.10, downloads the model weights in the background meanwhile, and prints the torch, transformers and cuML versions. If the flash-attention wheel or RAPIDS install fails, note the error in the run log before working around it.
 
 ## 3. Run the demo notebook as written
 
