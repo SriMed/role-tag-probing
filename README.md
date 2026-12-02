@@ -15,7 +15,6 @@ A BlueDot Technical AI Safety Project Sprint project, advised by Julián Szeresz
 | [docs/credences.md](docs/credences.md) | The researcher | Prior H0/H1/H2 credences (frozen), forecasts to make before each stage, and an update log. |
 | [docs/stage0-runbook.md](docs/stage0-runbook.md) | Whoever runs Stage 0 | Steps to reproduce the perceived-role probes on a rented H100, with the gate set in advance. Uses [scripts/stage0_setup.sh](scripts/stage0_setup.sh) and [scripts/stage0_gate.py](scripts/stage0_gate.py). |
 | [scripts/pilot_costs.py](scripts/pilot_costs.py) | Whoever runs Stage 2 | Runs a few StrongREJECT prompts through the forgery pipeline and logs OpenRouter's real token counts and cost per call, to replace the FAQ's guessed costs. Usage is in its docstring. |
-| [AGENTS.md](AGENTS.md) | AI coding agents | Hard rules and gotchas for running the experiments. `CLAUDE.md` links to it. |
 
 The protocol and FAQ are copies of live Claude Docs, which may be newer: [protocol](https://claude.ai/artifact/62FmbmGSGc5YkVBfSjYunt), [FAQ](https://claude.ai/artifact/Y8NsRGdCBttRkV35TLYJi5).
 
