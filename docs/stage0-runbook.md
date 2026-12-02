@@ -60,7 +60,7 @@ apt-get update && apt-get install -y tmux && tmux
 cd /workspace/role-tag-probing && bash scripts/stage0_setup.sh
 ```
 
-This clones the upstream repo at a pinned commit into `/workspace/upstream`, runs its `setup_python.sh` with the project path fixed, transformers bumped to v5 and RAPIDS moved from the nonexistent 25.9 to 25.10, downloads the model weights in the background meanwhile, and prints the torch, transformers and cuML versions. If the flash-attention wheel or RAPIDS install fails, note the error in the run log before working around it.
+This clones the upstream repo at a pinned commit into `/workspace/upstream`, runs its `setup_python.sh` with the project path fixed, transformers bumped to 5.9.0 (the newest v5 that still accepts upstream's `kernels` pin) and RAPIDS moved from the nonexistent 25.9 to 25.10, downloads the model weights in the background meanwhile, and prints the torch, transformers and cuML versions. If the flash-attention wheel or RAPIDS install fails, note the error in the run log before working around it.
 
 ## 3. Run the demo notebook as written
 

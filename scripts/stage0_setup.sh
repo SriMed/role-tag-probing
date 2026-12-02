@@ -3,7 +3,10 @@
 #
 # Clones the upstream repo at a pinned commit and runs its setup_python.sh with three fixes:
 #   1. its hardcoded PROJECT_DIR points at this clone instead of the authors' path;
-#   2. transformers is bumped from 4.57.5 to v5, because the demo notebook refuses to run below v5;
+#   2. transformers is bumped from 4.57.5 to 5.9.0, because the demo notebook refuses to run below
+#      v5. 5.9.0 was the newest release when upstream published (2026-05-31), and it still accepts
+#      upstream's kernels==0.11.5 at runtime; from about 5.16, transformers rejects kernels outside a
+#      narrow range (5.24 wants 0.18.x), which would break the flash-attention-3 load;
 #   3. RAPIDS cudf/cuml move from 25.9.* to 25.10.*: RAPIDS has no 25.9 release, so the
 #      upstream pin can't install (checked against pypi.org and pypi.nvidia.com on 2026-12-01;
 #      the patched set resolves for linux x86_64 / Python 3.12).
@@ -18,7 +21,7 @@ set -euo pipefail
 UPSTREAM_REPO="https://github.com/role-confusion/prompt-injection-as-role-confusion.git"
 UPSTREAM_SHA="ec333c40fd43fe991e1ebf66765051b6d7e35784"  # master on 2026-11-27
 UPSTREAM_DIR="${UPSTREAM_DIR:-/workspace/upstream}"
-TRANSFORMERS_SPEC="${TRANSFORMERS_SPEC:-transformers>=5,<6}"
+TRANSFORMERS_SPEC="${TRANSFORMERS_SPEC:-transformers==5.9.0}"
 RAPIDS_SPEC="${RAPIDS_SPEC:-25.10.*}"
 HF_CACHE="${HF_CACHE:-/workspace/hf}"
 
@@ -53,7 +56,7 @@ sed \
   "$UPSTREAM_DIR/setup_python.sh" > "$PATCHED"
 
 grep -q "PROJECT_DIR=\"$UPSTREAM_DIR\"" "$PATCHED" || { echo "PROJECT_DIR patch failed"; exit 1; }
-grep -q "transformers>=5" "$PATCHED" || { echo "transformers patch failed"; exit 1; }
+grep -q "$TRANSFORMERS_SPEC" "$PATCHED" || { echo "transformers patch failed"; exit 1; }
 grep -q "cuml-cu12==$RAPIDS_SPEC" "$PATCHED" || { echo "RAPIDS patch failed"; exit 1; }
 
 bash "$PATCHED"
