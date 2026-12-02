@@ -1,6 +1,6 @@
 # ADR 0001: Stage 0 follows the paper's probe recipe, not the demo notebook
 
-- **Status:** accepted 2026-12-02. One part is still open: the zero-shot prompt count (see Open item).
+- **Status:** accepted 2026-12-02.
 - **Supersedes:** the demo-recipe Stage 0 in `docs/protocol.md` as of commit 4f583b2 (quoted below).
 - **Issue:** #1
 
@@ -45,9 +45,9 @@ Stage 0 is rewritten to follow Appendix G. The current text is in `docs/protocol
 - Estimated cost is $2–3 of GPU time, or about $5–6 if one attempt fails. Setup takes about 2 minutes now that the pins are fixed.
 - E1 step 1 and the failure handling now point to the paper's recipe instead of the demo notebook.
 
-## Open item
+## Zero-shot prompt count
 
-**Zero-shot prompt count.** The user asked whether fewer than 12 prompts would be better. Pending that answer, the protocol keeps 12 prompts, the 8-of-12 bar and a 4,096-token cap.
+The user asked whether fewer than 12 prompts would help. They agreed to keep 12, because a smaller set would shrink the evidence without fixing the long generations: about half the prompts run long whatever the count. GPU time is kept down in the implementation instead. The 12 prompts are generated as one batch, alongside activation extraction, and are scored once the probe is frozen. None of this changes the gate.
 
 ## Previous Stage 0 text (protocol at 4f583b2)
 

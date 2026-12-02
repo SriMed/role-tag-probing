@@ -16,7 +16,7 @@ A Hopper-class NVIDIA card (H100 or H200). The demo loads a flash-attention 3 ke
 
 **On RunPod.** These steps use [RunPod](https://www.runpod.io/pricing): it bills by the second, its template gives a `/workspace` volume, JupyterLab and a browser terminal, and `stage0_setup.sh` assumes that layout. Vast.ai is cheaper but is a marketplace of individual hosts, so you have to vet each machine yourself.
 
-1. Add about $25 of credit. Stage 0 should use 3–6 GPU hours: setup is about 1 hour, the two runs 1–2 hours, plus slack.
+1. Add about $25 of credit. Stage 0 needs well under one GPU hour. Run 1 on 2026-12-02 took 44 minutes of pod time in total, about $2.60 on an H200: setup took about 2 minutes once the pins in `stage0_setup.sh` were in place, and one gate pass took 13 minutes. The rest was debugging and a diagnostic.
 2. **Pods → Deploy**, then choose the **PyTorch** template (2.8.0 with CUDA 12.8 when written). The setup script builds its own environment, so the template's torch version doesn't matter.
 3. Pick the GPU. Search `H100`, open the **Available** tab, and allow Community Cloud in **Filter**. Take the first available card, in this order:
 
@@ -25,7 +25,7 @@ A Hopper-class NVIDIA card (H100 or H200). The demo loads a flash-attention 3 ke
    | H100 PCIe | $1.99/hr | $2.89/hr | First choice |
    | H100 NVL | $2.59/hr | $3.19/hr | 94GB VRAM, same chip family |
    | H100 SXM | $2.69/hr | $4.39/hr | |
-   | H200 SXM | | $5.29/hr | Last resort; the paper's card |
+   | H200 SXM | $3.59/hr | $5.29/hr | Last resort; the paper's card. Run 1 used Community at $3.59/hr on 2026-12-02 |
 
    Prices are from RunPod's pricing page and deploy screen, checked 2026-12-01. Check the card lists at least 64GB of RAM. If no Hopper card is free, wait and check back; capacity moves within hours.
 4. Expand **Storage**:
@@ -36,9 +36,16 @@ A Hopper-class NVIDIA card (H100 or H200). The demo loads a flash-attention 3 ke
 
 **With the RunPod Claude Code plugin** (`runpod@runpod`, signed in through `/mcp`), the agent can do steps 1–5 itself: create the pod with a CUDA floor of 12.8, push the repo (about 50KB) and run commands through `exec-pod`, and terminate the pod. `exec-pod` waits at most 25 seconds per call, so start long steps with `nohup … > log 2>&1 &` and poll the log. Capacity filtered to exactly CUDA 12.8 can read "Out" while hosts with newer drivers (13.x) have stock; those run the 12.8 template fine. The agent asks before every create or terminate.
 
+Lessons from run 1 when the agent drives the pod:
+
+- **Move files with `runpodctl send` and `runpodctl receive`, not `exec-pod`.** `exec-pod` limits each argument to 4,096 characters, so pushing code through it meant chunking base64. `runpodctl` is preinstalled on RunPod pods and installs on a Mac with `brew install runpod/runpodctl/runpodctl`. Start `nohup runpodctl send FILE > send.log 2>&1 &` on the sending side, read the one-time code from the log, then run `runpodctl receive CODE` on the other side. It works in both directions and moved 859 kB in seconds. Check the archive's checksum on both ends.
+- **Record a PID file for every background job** (`nohup … & echo $! > job.pid`) and stop jobs with `kill $(cat job.pid)`. `pkill -f PATTERN` and `pgrep -f PATTERN` match the shell that runs them, so `pkill` killed its own shell (exit 143).
+- **GPU jobs can share the card, but CPU-heavy steps slow the others.** Two copies of gpt-oss-20b fit together on an H200. While the diagnostic's scikit-learn fits used about 16 cores, the gate's activation extraction slowed from about 2.5 to 17 seconds per batch. Cap threads with `OMP_NUM_THREADS=8` on CPU-bound jobs that share a pod.
+- **Download, verify, then terminate in the same sitting.** An idle H200 bills $3.59/hr, and with the pins in place a rebuild takes minutes.
+
 ## 2. Set up
 
-The repo is private, so upload a snapshot rather than putting GitHub credentials on a rented machine. On your laptop:
+The repo is private, so upload a snapshot rather than putting GitHub credentials on a rented machine. With the RunPod plugin, the agent sends it with `runpodctl send` (see above). By hand, on your laptop:
 
 ```bash
 git archive --format=tar.gz -o ~/Desktop/role-tag-probing.tar.gz HEAD
@@ -112,7 +119,7 @@ First save the outputs and shut the pod down. The outputs are a few MB, so downl
 cd /workspace/role-tag-probing && tar -czf /workspace/stage0-results.tar.gz outputs/stage0
 ```
 
-In JupyterLab, right-click `stage0-results.tar.gz` → **Download**. Keep `probes.pkl`, because Stage 1 reuses it. Then **Terminate** the pod in RunPod, not Stop. A stopped pod still bills its volume at $0.20/GB/month, and it may not get its GPU back on restart. Rebuilding for Stage 1 costs about an hour of setup, which is cheaper than a month of idle storage. Check that the pod is gone and the credit balance has stopped falling.
+Download it with `runpodctl send` and `runpodctl receive` (see step 1), or in JupyterLab right-click `stage0-results.tar.gz` → **Download**. Unpack it under `outputs/`, which is gitignored. Keep `probes.pkl`, because Stage 1 reuses it. Then **Terminate** the pod in RunPod, not Stop. A stopped pod still bills its volume at $0.20/GB/month, and it may not get its GPU back on restart. Rebuilding takes a few minutes of setup, far cheaper than idle storage or an idle GPU. Check that the pod is gone and the credit balance has stopped falling.
 
 - Copy the timing from `gate.json` into the protocol's compute estimate. It replaces the 15–20 GPU-hour guess.
 - Fill in the forecast's outcome and an update-log entry in [credences.md](credences.md).
