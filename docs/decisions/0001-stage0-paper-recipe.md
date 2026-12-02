@@ -26,6 +26,7 @@ Comparing with the paper showed that the demo is a simplification of the recipe 
 Stage 0 is rewritten to follow Appendix G. The current text is in `docs/protocol.md`, Stage 0.
 
 - **Data:** 250 base texts of 1,024 tokens, each wrapped in all five tags. The filler control is applied, and filler tokens are excluded from training.
+- **Text length:** exactly 1,024 tokens per text, from long documents (truncated), 125 per corpus. The paper's total of 1.28M tokens equals 250 × 5 × 1,024, so its sequences were full length. Truncation alone would leave the median text at 391 tokens, as a CPU dry run showed. Chosen by the user over truncation alone and over packing documents together.
 - **Filler:** the paper leaves it unspecified, so it is corpus text from a pool disjoint from the content, 32–256 tokens long, drawn uniformly. Chosen by the user.
 - **Selection:** layer and λ are chosen on a dev split (layer from {8, 12, 16, 20}, λ from the paper's grid), then frozen, refitted on train plus dev, and scored once on held-out data. Chosen by the user. This follows the repo's rule that layers are chosen on a dev split. The new run uses fresh source texts, so run 1's view of layer 16 never touches the new held-out data.
 - **Zero-shot:** 4,096-token cap, with incomplete generations saved so the cause of long runs can be seen.

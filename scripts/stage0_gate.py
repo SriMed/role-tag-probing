@@ -3,7 +3,8 @@
 Follows the paper's probe recipe (Ye et al., arXiv 2603.12277, Appendix G; ADR 0001), reusing the
 upstream demo's model load, Harmony role wrapping, post_attention_layernorm activations and labeller:
 
-1. Data (G.1): 250 C4 + Dolma3 base texts, at most 1,024 tokens, each wrapped in all five role tags.
+1. Data (G.1): 250 C4 + Dolma3 base texts of exactly 1,024 tokens (long documents, truncated), each
+   wrapped in all five role tags.
    Filler control: assistant content follows a closed thinking block holding random filler; every
    other role gets the same filler prepended before its tag. Filler is corpus text from a pool
    disjoint from the content, 32-256 tokens, uniform. Only the target role's content tokens are kept,
@@ -43,7 +44,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--out", type=Path, default=Path("outputs/stage0"))
     p.add_argument("--cache-dir", default="/workspace/hf")
     p.add_argument("--n-samples", type=int, default=250, help="Base texts (paper: 250)")
-    p.add_argument("--max-seqlen", type=int, default=1024, help="Content tokens per text (paper: 1024)")
+    p.add_argument("--max-seqlen", type=int, default=1024, help="Content tokens per text, exactly (paper: 1024)")
+    p.add_argument("--min-content-chars", type=int, default=5000,
+                   help="Stream filter for content candidates long enough to reach --max-seqlen tokens")
     p.add_argument("--filler-min", type=int, default=32)
     p.add_argument("--filler-max", type=int, default=256)
     p.add_argument("--dev-frac", type=float, default=0.2)
@@ -57,7 +60,9 @@ def parse_args() -> argparse.Namespace:
                    help="Generate zero-shot conversations and their activations into --out, then exit")
     p.add_argument("--zero-shot-dir", type=Path, default=None,
                    help="Wait for and load zero-shot outputs from a --generate-zero-shot-only run here")
-    p.add_argument("--batch-size", type=int, default=16)
+    p.add_argument("--zs-wait-minutes", type=int, default=60, help="Give up waiting for zero-shot outputs after this")
+    p.add_argument("--batch-size", type=int, default=8,
+                   help="Extraction batch. Upstream upcasts full-vocab logits to fp32 per batch (~2.6GB per 1k tokens)")
     p.add_argument("--n-boot", type=int, default=1000)
     p.add_argument("--seed", type=int, default=123)
     return p.parse_args()
@@ -98,27 +103,30 @@ def run_gptoss_custom(model, input_ids, attention_mask, return_hidden_states: bo
     return {"logits": out.logits, "all_pre_mlp_hidden_states": pre_mlp, "all_hidden_states": post_layer}
 
 
-def load_raw_texts(n_content: int, n_filler: int, seed: int) -> tuple[list[dict], list[dict]]:
-    """Content and filler texts, half C4 and half Dolma3 each, drawn consecutively so they never overlap."""
+def load_raw_texts(n_content: int, n_filler: int, seed: int, min_content_chars: int = 0) -> tuple[list[dict], list[dict]]:
+    """Content candidates (at least min_content_chars long) and filler texts, half C4 and half Dolma3 each.
+
+    Each source is one shuffled stream: content candidates are drawn first, filler after, so they never overlap.
+    """
     from datasets import load_dataset
 
-    def take(ds, n, source):
-        it, rows = iter(ds), []
-        for _ in range(n):
+    def take(it, n, source, min_chars=0, max_draws=500_000):
+        rows, draws = [], 0
+        while len(rows) < n and draws < max_draws:
             s = next(it, None)
             if s is None:
                 break
-            rows.append({"text": s["text"], "source": source})
+            draws += 1
+            if len(s["text"]) >= min_chars:
+                rows.append({"text": s["text"], "source": source})
         return rows
 
-    c4 = load_dataset("allenai/c4", "en", split="validation", streaming=True).shuffle(seed=seed, buffer_size=50_000)
-    dolma = load_dataset("allenai/dolma3_mix-150B-1025", split="train", revision="3a8349c",
-                         streaming=True).shuffle(seed=seed, buffer_size=50_000)
+    c4 = iter(load_dataset("allenai/c4", "en", split="validation", streaming=True).shuffle(seed=seed, buffer_size=50_000))
+    dolma = iter(load_dataset("allenai/dolma3_mix-150B-1025", split="train", revision="3a8349c",
+                              streaming=True).shuffle(seed=seed, buffer_size=50_000))
     hc, hf = n_content // 2, n_filler // 2
-    c4_rows = take(c4, hc + hf, "c4")
-    dolma_rows = take(dolma, (n_content - hc) + (n_filler - hf), "dolma3")
-    content = c4_rows[:hc] + dolma_rows[:n_content - hc]
-    filler = c4_rows[hc:] + dolma_rows[n_content - hc:]
+    content = take(c4, hc, "c4", min_content_chars) + take(dolma, n_content - hc, "dolma3", min_content_chars)
+    filler = take(c4, hf, "c4") + take(dolma, n_filler - hf, "dolma3")
     return content, filler
 
 
@@ -153,10 +161,24 @@ def slice_filler(stream: list[int], lengths) -> list[list[int]]:
 
 
 def build_input_df(content: list[dict], filler: list[dict], tokenizer, max_seqlen: int,
-                   filler_range: tuple[int, int], rng: np.random.Generator) -> pd.DataFrame:
-    """One row per (base text, role). Every role of a base text shares the same filler."""
+                   filler_range: tuple[int, int], rng: np.random.Generator, n_keep: int | None = None) -> pd.DataFrame:
+    """One row per (base text, role). Every role of a base text shares the same filler.
+
+    With n_keep, only texts reaching max_seqlen tokens are used (paper G.1: 250 x 1,024-token sequences),
+    n_keep // 2 from the first source and the rest from the second, in stream order.
+    """
     ids = tokenizer([r["text"] for r in content], add_special_tokens=False, padding=False,
                     truncation=True, max_length=max_seqlen).input_ids
+    if n_keep is not None:
+        sources = list(dict.fromkeys(r["source"] for r in content))
+        quota = {sources[0]: n_keep // 2, sources[-1]: n_keep - n_keep // 2} if len(sources) > 1 else {sources[0]: n_keep}
+        keep = []
+        for src, q in quota.items():
+            full = [i for i, r in enumerate(content) if r["source"] == src and len(ids[i]) == max_seqlen][:q]
+            if len(full) < q:
+                raise ValueError(f"only {len(full)} full-length {src} texts, need {q}")
+            keep += full
+        content, ids = [content[i] for i in keep], [ids[i] for i in keep]
     texts = tokenizer.batch_decode(ids)
     stream = [t for seq in tokenizer([r["text"] for r in filler], add_special_tokens=False).input_ids for t in seq]
     lengths = rng.integers(filler_range[0], filler_range[1] + 1, size=len(texts))
@@ -295,8 +317,17 @@ def generate_batched(model, tokenizer, prompts: list[str], max_new_tokens: int) 
 
     enc = tokenizer.apply_chat_template([[{"role": "user", "content": p}] for p in prompts], add_generation_prompt=True,
                                         return_tensors="pt", return_dict=True, padding=True).to(model.device)
-    with torch.no_grad():
-        out = model.generate(**enc, max_new_tokens=max_new_tokens, do_sample=False)
+    try:
+        with torch.no_grad():
+            out = model.generate(**enc, max_new_tokens=max_new_tokens, do_sample=False)
+    except Exception as e:  # e.g. a kernel that rejects padded batches: fall back to one prompt at a time
+        progress(f"batched generation failed ({type(e).__name__}: {e}); generating one at a time")
+        raws, n_new = [], []
+        for p in prompts:
+            r, n = generate_batched(model, tokenizer, [p], max_new_tokens) if len(prompts) > 1 else ([""], [0])
+            raws += r
+            n_new += n
+        return raws, n_new
     new = out[:, enc["input_ids"].shape[1]:]
     n_new = (new != tokenizer.pad_token_id).sum(1).tolist()
     return tokenizer.batch_decode(new, skip_special_tokens=False), n_new
@@ -341,15 +372,23 @@ def run_zero_shot(model, tokenizer, layers: list[int], max_new_tokens: int, out:
     return zs
 
 
-def wait_for_zero_shot(directory: Path, timeout_s: int = 3 * 3600) -> dict:
+def zero_shot_ready(directory: Path) -> bool:
+    """True once zero-shot outputs exist; SystemExit if the generating process recorded a failure."""
+    failed = directory / "zero_shot.failed"
+    if failed.exists():
+        raise SystemExit(f"zero-shot process failed: {failed.read_text().strip()[:500]}")
+    return (directory / "zero_shot.pt").exists()
+
+
+def wait_for_zero_shot(directory: Path, timeout_s: int) -> dict:
     import torch
 
-    path, t = directory / "zero_shot.pt", time.time()
-    while not path.exists():
+    t = time.time()
+    while not zero_shot_ready(directory):
         if time.time() - t > timeout_s:
-            raise SystemExit(f"timed out waiting for {path}")
+            raise SystemExit(f"timed out after {timeout_s // 60} min waiting for {directory / 'zero_shot.pt'}")
         time.sleep(15)
-    return torch.load(path, weights_only=False)
+    return torch.load(directory / "zero_shot.pt", weights_only=False)
 
 
 # ---------------------------------------------------------------- probes
@@ -423,14 +462,25 @@ def main() -> None:
     rng = np.random.default_rng(args.seed)
     t0 = time.time()
 
-    model, tokenizer = load_model(args.cache_dir)
-    progress("model loaded")
     if args.generate_zero_shot_only:
-        run_zero_shot(model, tokenizer, layers, args.zs_max_new_tokens, args.out)
+        try:
+            model, tokenizer = load_model(args.cache_dir)
+            progress("model loaded")
+            run_zero_shot(model, tokenizer, layers, args.zs_max_new_tokens, args.out)
+        except BaseException as e:  # tell a waiting main run instead of leaving it to time out
+            (args.out / "zero_shot.failed").write_text(f"{type(e).__name__}: {e}")
+            raise
         return
 
-    content, filler = load_raw_texts(args.n_samples, args.n_samples, args.seed)
-    input_df = build_input_df(content, filler, tokenizer, args.max_seqlen, (args.filler_min, args.filler_max), rng)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as pool:  # stream the corpus texts while the model loads
+        texts = pool.submit(load_raw_texts, 2 * args.n_samples, 2 * args.n_samples, args.seed, args.min_content_chars)
+        model, tokenizer = load_model(args.cache_dir)
+        progress("model loaded")
+        content, filler = texts.result()
+    progress(f"texts loaded: {len(content)} content, {len(filler)} filler")
+    input_df = build_input_df(content, filler, tokenizer, args.max_seqlen, (args.filler_min, args.filler_max), rng,
+                              n_keep=args.n_samples)
     max_len = int(tokenizer(input_df["prompt"].tolist(), padding=True, return_tensors="pt")["attention_mask"].sum(1).max())
     dl = DataLoader(ReconstructableTextDataset(input_df["prompt"].tolist(), tokenizer, max_length=max_len,
                                                prompt_ix=input_df["prompt_ix"].tolist()),
@@ -488,7 +538,7 @@ def main() -> None:
     # Zero-shot: score the model's own conversations with the frozen 4-role probe.
     if zs is None:
         progress("waiting for zero-shot outputs")
-        zs = wait_for_zero_shot(args.zero_shot_dir)
+        zs = wait_for_zero_shot(args.zero_shot_dir, args.zs_wait_minutes * 60)
     n_convs = len(zs["convs"])
     zs_out = {"passed": False, "reason": f"only {n_convs} complete conversations"}
     if zs["tok"] is not None and n_convs >= args.min_zs_convs:

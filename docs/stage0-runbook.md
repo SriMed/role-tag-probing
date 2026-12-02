@@ -8,6 +8,25 @@ Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role 
 - The gate rule below is frozen once the run starts.
 - Run the fixture tests for the gate's split, control and bootstrap logic (no GPU needed): `python -m pytest tests`.
 
+**Pre-rental review (standard before every GPU rental).** Do this with the agent before renting, and post the result in the stage's issue:
+
+1. **Tests pass:** `python -m pytest tests`.
+2. **CPU dry run of everything that doesn't need the GPU:** `scripts/stage0_dryrun.py` (setup in its header). It streams the real corpora, builds every prompt with the real tokenizer, checks the labeller on a sample, and prints the token counts that set RAM, GPU memory and run time. Run 1's two on-pod failures (a scikit-learn incompatibility and the missing `zstandard`) were exactly this kind of failure.
+3. **Walk each GPU step and ask what fails, what it costs, and how the run limits the damage.** The table below is the Stage 0 answer.
+4. **Parallelize:** anything that doesn't need another step's result runs at the same time.
+5. **Size the pod from the dry run's numbers:** pick the card, RAM and disk, state the hourly price and expected total, then record the forecasts.
+
+| Step | Failure | Containment |
+|---|---|---|
+| Setup | A dependency breaks on import | Pins in `stage0_setup.sh`; the setup script imports torch, transformers and cuML before finishing |
+| Model load, two processes | Both download the FA3 kernel at once and collide | Start the zero-shot process first; start the main run once it logs `model loaded` |
+| Extraction | GPU out of memory: upstream upcasts full-vocabulary logits to fp32 each batch | Batch 8 is about 8GB of logits, ~25GB peak, next to two 13GB model copies on an 80GB card |
+| Extraction | CPU out of memory | The dry run measured 34GB of activations, ~67GB peak; a 128GB pod leaves headroom |
+| Zero-shot | A kernel rejects padded batched generation | Falls back to one prompt at a time and logs it |
+| Zero-shot | Generations run long | 4,096-token cap; every raw generation saved to `zero_shot_raw.json` |
+| Zero-shot process crashes | The main run waits forever | It writes `zero_shot.failed`, and the main run stops on it; the wait also times out after 60 minutes |
+| Any hang | Pod bills while idle | Every process runs under `timeout`; poll the logs and terminate as soon as outputs are downloaded |
+
 **While running:** log in the Stage 0 issue anywhere setup stalled or a result looked fragile, since these are candidates for the next check. If one blocker resists about 30 minutes of debugging, stop and report what was tried and the options, rather than keep debugging alone.
 
 ## 1. Rent the box
@@ -73,19 +92,20 @@ This clones the upstream repo at a pinned commit into `/workspace/upstream`, run
 
 Run 1 (2026-12-02) also executed the upstream demo notebook as written. The paper-recipe gate doesn't need it, so skip it and save the GPU time.
 
-Start the zero-shot generation and the main run together, so the 12 conversations generate while activations are extracted. The main run frees its copy of the model after extraction, fits on CPU and GPU, then waits for the zero-shot outputs before scoring them:
+Start the zero-shot generation first and the main run once it has loaded the model, so both don't download the attention kernel at once. The 12 conversations then generate while activations are extracted. The main run streams the corpus texts while its model loads, frees its copy of the model after extraction, runs the dev grid, and only then waits for the zero-shot outputs:
 
 ```bash
 cd /workspace/role-tag-probing && PY=/workspace/upstream/.venv/bin/python && mkdir -p outputs/stage0
-nohup $PY scripts/stage0_gate.py --upstream /workspace/upstream --out outputs/stage0 --generate-zero-shot-only > /workspace/zs.log 2>&1 & echo $! > /workspace/zs.pid
-nohup $PY scripts/stage0_gate.py --upstream /workspace/upstream --out outputs/stage0 --zero-shot-dir outputs/stage0 > /workspace/gate.log 2>&1 & echo $! > /workspace/gate.pid
+nohup timeout 90m $PY scripts/stage0_gate.py --upstream /workspace/upstream --out outputs/stage0 --generate-zero-shot-only > /workspace/zs.log 2>&1 & echo $! > /workspace/zs.pid
+until grep -q "model loaded" /workspace/zs.log || grep -q Traceback /workspace/zs.log; do sleep 5; done
+nohup timeout 120m $PY scripts/stage0_gate.py --upstream /workspace/upstream --out outputs/stage0 --zero-shot-dir outputs/stage0 > /workspace/gate.log 2>&1 & echo $! > /workspace/gate.pid
 ```
 
-Follow progress with `grep -a '^\[stage0' /workspace/zs.log /workspace/gate.log`. Each process prints short stage markers with elapsed minutes. Dropping both `--generate-zero-shot-only` and `--zero-shot-dir` runs everything in one process, one step after the other.
+Follow progress with `grep -a '^\[stage0' /workspace/zs.log /workspace/gate.log`. Each process prints short stage markers with elapsed minutes. Dropping both `--generate-zero-shot-only` and `--zero-shot-dir` runs everything in one process, one step after the other. Expect about 20–25 minutes from the first launch: about 6 for extraction, 5–10 for the dev grid, and zero-shot finishing in between.
 
 [`scripts/stage0_gate.py`](../scripts/stage0_gate.py) follows Appendix G of [Ye et al.](https://arxiv.org/abs/2603.12277), reusing the demo's model load, Harmony wrapping, activation site and labeller:
 
-- **Data:** 250 C4 and Dolma3 texts, at most 1,024 tokens each, each wrapped in all five tags. For assistant content, filler sits in a closed thinking block before the content. Every other role gets the same filler prepended before its tag. The filler is 32–256 tokens of corpus text, drawn from texts never used as content. Only each prompt's own-role content tokens are kept, so filler and tag tokens are never trained on.
+- **Data:** 250 C4 and Dolma3 texts of exactly 1,024 tokens, taken from long documents and truncated (125 from each source), each wrapped in all five tags. For assistant content, filler sits in a closed thinking block before the content. Every other role gets the same filler prepended before its tag. The filler is 32–256 tokens of corpus text, drawn from texts never used as content. Only each prompt's own-role content tokens are kept, so filler and tag tokens are never trained on.
 - **Selection on dev:** texts are split by source into train, dev and test (60/20/20). The 4-role probe picks the layer from {8, 12, 16, 20} and λ from 10⁻⁴ to 10³ (cuML's C is 1/λ) by dev accuracy. Both are then frozen, and the probe is refit on train plus dev and scored once on test.
 - **Shuffled-label control:** each sequence gets a random role label, and an identical probe is fit at the frozen layer and λ.
 - **Bootstrap intervals** over held-out source texts.

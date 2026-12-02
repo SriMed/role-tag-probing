@@ -206,3 +206,35 @@ def test_split_generations_keeps_complete_and_saves_every_raw_output():
     assert [c["prompt"] for c in convs] == ["p1"] and convs[0]["cot"] == "Think."
     assert [r["complete"] for r in raw] == [True, False]
     assert raw[1]["n_new_tokens"] == 4096 and raw[1]["raw"] == cut
+
+
+def test_zero_shot_wait_stops_on_a_recorded_failure(tmp_path):
+    assert not gate.zero_shot_ready(tmp_path)
+    (tmp_path / "zero_shot.failed").write_text("RuntimeError: CUDA out of memory")
+    with pytest.raises(SystemExit, match="out of memory"):
+        gate.zero_shot_ready(tmp_path)
+
+
+def test_zero_shot_ready_once_outputs_exist(tmp_path):
+    (tmp_path / "zero_shot.pt").write_bytes(b"x")
+    assert gate.zero_shot_ready(tmp_path)
+
+
+def test_build_input_df_can_require_full_length_texts_balanced_by_source():
+    content = [{"text": "a b c d", "source": "c4"}, {"text": "e f", "source": "c4"}, {"text": "g h i j k", "source": "c4"},
+               {"text": "l m", "source": "dolma3"}, {"text": "n o p q", "source": "dolma3"}, {"text": "r s t u", "source": "dolma3"}]
+    filler = [{"text": " ".join(f"f{i}" for i in range(40)), "source": "c4"}]
+    df = gate.build_input_df(content, filler, _WordTokenizer(), max_seqlen=4, filler_range=(2, 3),
+                             rng=np.random.default_rng(0), n_keep=4)
+    bases = df.drop_duplicates("base_seq_ix")
+    assert bases["content"].str.split().str.len().eq(4).all()  # short texts dropped, long ones truncated
+    assert bases["source"].value_counts().to_dict() == {"c4": 2, "dolma3": 2}
+    assert bases["content"].tolist() == ["a b c d", "g h i j", "n o p q", "r s t u"]
+    assert sorted(bases["base_seq_ix"]) == [0, 1, 2, 3]
+
+
+def test_build_input_df_refuses_too_few_full_length_texts():
+    content = [{"text": "a b", "source": "c4"}, {"text": "c d e f", "source": "dolma3"}]
+    filler = [{"text": "f1 f2 f3 f4 f5 f6", "source": "c4"}]
+    with pytest.raises(ValueError, match="full-length"):
+        gate.build_input_df(content, filler, _WordTokenizer(), 4, (2, 2), np.random.default_rng(0), n_keep=2)
