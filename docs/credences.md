@@ -27,9 +27,12 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 
 | Before | Forecast | My probability | Outcome |
 | --- | --- | --- | --- |
-| Stage 0 | The gate passes, both parts ([runbook](stage0-runbook.md#4-run-the-gate)) | 99% | |
-| Stage 0 | Held-out 4-role accuracy at layer 12, source-text split (best guess and range) | ~90%, no range | |
-| Stage 0 | Zero-shot mean CoTness on the model's own CoT (best guess; the paper reports 85%) | ~85% | |
+| Stage 0, demo recipe (run 1) | The gate passes, both parts | 99% | Failed: held-out passed, zero-shot had only 5 of 12 complete conversations (#1) |
+| Stage 0, demo recipe (run 1) | Held-out 4-role accuracy at layer 12, source-text split (best guess and range) | ~90%, no range | 0.776 (95% CI 0.749–0.801) |
+| Stage 0, demo recipe (run 1) | Zero-shot mean CoTness on the model's own CoT (best guess; the paper reports 85%) | ~85% | Not measured: too few complete conversations |
+| Stage 0, paper recipe | The gate passes, both parts ([runbook](stage0-runbook.md#3-run-the-gate)) | | |
+| Stage 0, paper recipe | Held-out 4-role accuracy at the dev-selected layer and λ, source-text split | ~85% | |
+| Stage 0, paper recipe | Zero-shot mean CoTness on the model's own CoT | | |
 | E1 | After projection, a refitted linear probe beats the shuffled-label control on the conflict pairs | | |
 | E1 | After LEACE fit on neutral text, a refitted linear probe still beats the control | | |
 | E1 | A small MLP probe beats the control where the linear probe doesn't | | |
@@ -37,6 +40,8 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 | Steering at strength 1 lowers styled attack success more than every random direction does | | |
 
 **Stage 0, recorded 2026-11-27.** Reasoning: the paper's estimates. Its probes work, and it reports 85% CoTness; it gives no held-out accuracy, so 90% is a guess. Would change my plan: held-out accuracy below 0.80 means I distrust the probes and check the pipeline (token counts per role, padding positions, labelling) before Stage 1, even if the gate passed. If zero-shot passes the gate but its 95% interval sits wholly below 0.85, I record it as a weaker reproduction than the paper's and carry on to E1. A gate fail stops the stage, as the runbook says. (First phrased as "statistically different from these expectations"; sharpened the same day, before any run, because a narrow interval would almost always differ from a point guess.)
+
+**Stage 0, paper recipe, recorded 2026-12-02, before the run.** Reasoning: intuition that the paper's recipe (filler control, 1,024 tokens, dev-selected layer and λ) will improve on run 1's 0.776, but maybe not by much. Pass probability and CoTness not given.
 
 At the end, score the prior and each forecast (a Brier score, the squared gap between probability and outcome, is enough), and write one line on what the misses have in common.
 

@@ -2,7 +2,7 @@
 
 - **Status:** accepted 2026-12-02.
 - **Supersedes:** the demo-recipe Stage 0 in `docs/protocol.md` as of commit 4f583b2 (quoted below).
-- **Issue:** #1
+- **Issues:** #1 (demo recipe, closed), #2 (paper recipe)
 
 ## Context
 
