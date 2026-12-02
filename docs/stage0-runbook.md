@@ -86,6 +86,17 @@ cd /workspace/role-tag-probing && /workspace/upstream/.venv/bin/python scripts/s
 
 It also fits a 5-role probe that adds the tool tag, which the demo leaves out but the replication set (user-styled text under tool tags) needs.
 
+**The demo is not the paper's probe recipe.** The gate inherits the demo's simplifications. Appendix G of the paper ([arXiv 2603.12277](https://arxiv.org/abs/2603.12277)) differs in four ways:
+
+| | Paper (App. G.1–G.2) | Demo and gate |
+|---|---|---|
+| Regularization | Grid search over λ from 10⁻⁴ to 10³ | Fixed C = 0.005 |
+| Sequence length | 250 base sequences × 1,024 tokens | 512 tokens |
+| Filler control | Random-length filler goes inside the preceding thinking block for assistant content, and matching filler is prepended for other roles, so the probe can't use distance from the thinking tag | None: each role is only its header around the content |
+| Layer | A probe at every layer; mid-layer results reported, with no layer index given for gpt-oss-20b | Layer 12, fixed in advance |
+
+The paper reports no held-out accuracy number, only the criterion "high accuracy on held-out neutral text" (G.3). So a low gate accuracy can't be compared against a published figure. Moving to the paper's recipe is a deviation from the demo, and must be recorded as one.
+
 **Gate (set before the run).** Both parts use the demo's 4-role probe at layer 12, the demo's own test layer, fixed in advance so no layer is chosen after seeing results. They follow the paper's two validity criteria (Appendix G.3): high accuracy on held-out neutral text, and correct role identification on real conversations.
 
 1. **Held-out:** with the source-text split, the probe's 95% CI lower bound on accuracy is above the shuffled control's upper bound. Accuracy itself is reported, not thresholded, because the paper gives no held-out number to compare against. Chance is 25%.
