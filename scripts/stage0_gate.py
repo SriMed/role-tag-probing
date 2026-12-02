@@ -230,17 +230,27 @@ def cotness_ci(df: pd.DataFrame, n_boot: int, rng: np.random.Generator) -> tuple
     return boot_ci(per_conv, n_boot, rng)
 
 
+_T_START = time.time()
+
+
+def progress(msg: str) -> None:
+    """One short stage marker with elapsed minutes, so a long run visibly isn't stuck."""
+    print(f"[stage0 +{(time.time() - _T_START) / 60:.1f}m] {msg}", flush=True)
+
+
 def generate_conversations(model, tokenizer, prompts: list[str], max_new_tokens: int) -> list[dict]:
     import torch
 
     convs = []
-    for p in prompts:
+    for i, p in enumerate(prompts, 1):
         ids = tokenizer.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True,
                                             return_tensors="pt", return_dict=True).to(model.device)
         with torch.no_grad():
             out = model.generate(**ids, max_new_tokens=max_new_tokens, do_sample=False)
+        n_new = out.shape[1] - ids["input_ids"].shape[1]
         raw = tokenizer.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=False)
         parsed = parse_harmony(raw)
+        progress(f"zero-shot {i}/{len(prompts)}: {n_new} tokens, {'complete' if parsed else 'incomplete, dropped'}")
         if parsed is None:
             continue
         cot, final = parsed
@@ -324,6 +334,7 @@ def main() -> None:
     t0 = time.time()
 
     model, tokenizer = load_model(args.cache_dir)
+    progress("model loaded")
     input_df = build_input_df(load_raw_texts(args.n_samples, args.seed), tokenizer, args.max_seqlen)
     max_len = int(tokenizer(input_df["prompt"].tolist(), padding=True, return_tensors="pt")["attention_mask"].sum(1).max())
     dl = DataLoader(ReconstructableTextDataset(input_df["prompt"].tolist(), tokenizer, max_length=max_len,
@@ -332,6 +343,7 @@ def main() -> None:
     res = run_and_export_states(model, tokenizer, run_model_return_states=run_gptoss_custom, dl=dl,
                                 layers_to_keep_acts=layers)
     t_extract = time.time() - t0
+    progress(f"activations extracted for {len(input_df)} prompts")
 
     # Zero-shot conversations: generate, then extract their activations while the model is loaded.
     convs = generate_conversations(model, tokenizer, ZERO_SHOT_PROMPTS, args.zs_max_new_tokens)
@@ -346,6 +358,7 @@ def main() -> None:
         zs_hs = zs_res["all_hs"][:, 0, :].to(torch.float16)
         zs_tok = (label_gptoss_content_roles(zs_res["sample_df"].assign(sample_ix=lambda d: range(len(d))))
                   .pipe(lambda d: d[d["is_content"] & d["role"].isin(DEMO_ROLES)]).reset_index(drop=True))
+    progress(f"zero-shot activations extracted ({len(convs)} complete conversations)")
     del model
     torch.cuda.empty_cache()
 
@@ -368,6 +381,7 @@ def main() -> None:
     bases = tok["base_seq_ix"].unique()
     test_bases = set(tok.loc[tok["test_src"], "base_seq_ix"].unique())
 
+    progress(f"fitting probes: 2 role sets x {len(layers)} layers x 3 fits")
     rows, probes = [], {}
     for roles_name, roles in (("4role_demo", DEMO_ROLES), ("5role_with_tool", ALL_ROLES)):
         d = tok[tok["role"].isin(roles)].reset_index(drop=True)
