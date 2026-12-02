@@ -35,7 +35,7 @@ A Hopper-class NVIDIA card (H100 or H200). The demo loads a flash-attention 3 ke
 
 **On RunPod.** These steps use [RunPod](https://www.runpod.io/pricing): it bills by the second, its template gives a `/workspace` volume, JupyterLab and a browser terminal, and `stage0_setup.sh` assumes that layout. Vast.ai is cheaper but is a marketplace of individual hosts, so you have to vet each machine yourself.
 
-1. Add about $25 of credit. Stage 0 needs well under one GPU hour. Run 1 on 2026-12-02 took 44 minutes of pod time in total, about $2.60 on an H200: setup took about 2 minutes once the pins in `stage0_setup.sh` were in place, and one gate pass took 13 minutes. The rest was debugging and a diagnostic.
+1. Add about $25 of credit. Stage 0 needs well under one GPU hour. Run 1 on 2026-12-02 took 44 minutes of pod time in total, about $2.60 on an H200: setup took about 2 minutes once the pins in `stage0_setup.sh` were in place, and one gate pass took 13 minutes. The rest was debugging and a diagnostic. Run 2 (paper recipe, same day) took about 25 minutes of pod time, about $1.50: 5 minutes of setup, a 16-minute gate pass, and the download.
 2. **Pods → Deploy**, then choose the **PyTorch** template (2.8.0 with CUDA 12.8 when written). The setup script builds its own environment, so the template's torch version doesn't matter.
 3. Pick the GPU. Search `H100`, open the **Available** tab, and allow Community Cloud in **Filter**. Take the first available card, in this order:
 
