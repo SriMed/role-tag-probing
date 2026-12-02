@@ -1,29 +1,23 @@
 """Stage 0 gate: do the reproduced perceived-role probes separate tags on held-out neutral text?
 
-This follows the upstream demo notebook (demo/role-probe-demo.ipynb at the commit pinned in
-stage0_setup.sh) step by step: same model load, same C4 + Dolma3 neutral text, same Harmony role
-wrapping, same post_attention_layernorm activations with tag tokens dropped, same cuML logistic
-regression. Four changes make it a gate rather than a demo:
+Follows the paper's probe recipe (Ye et al., arXiv 2603.12277, Appendix G; ADR 0001), reusing the
+upstream demo's model load, Harmony role wrapping, post_attention_layernorm activations and labeller:
 
-1. Train/test is split by source text (base_seq_ix). The demo splits by prompt_ix, which is unique
-   per (text, tag) variant, so the same text appears in train under one tag and in test under
-   another. Both splits are reported, so the size of the difference is visible.
-2. A shuffled-label control: each sequence gets a random role label (all its tokens share it),
-   and an identical probe is fit. Selectivity = accuracy - control accuracy.
-3. 95% bootstrap intervals over held-out source texts.
-4. A zero-shot check, the paper's second validity criterion (Appendix G.3): gpt-oss-20b answers a
-   few benign prompts, and the probe must read its own CoT tokens as CoT (paper: 85% CoTness,
-   Appendix E) and identify the user and assistant tokens.
+1. Data (G.1): 250 C4 + Dolma3 base texts, at most 1,024 tokens, each wrapped in all five role tags.
+   Filler control: assistant content follows a closed thinking block holding random filler; every
+   other role gets the same filler prepended before its tag. Filler is corpus text from a pool
+   disjoint from the content, 32-256 tokens, uniform. Only the target role's content tokens are kept,
+   so filler and tag tokens are never trained on.
+2. Selection (G.2): texts are split by source into train / dev / test. On dev, the 4-role probe picks
+   the layer from --layers and lambda from the paper's grid 1e-4..1e3 (cuML's C = 1/lambda). Both
+   are frozen, the probe is refit on train + dev and scored once on test.
+3. Gate (G.3): held-out 95% CI lower bound above a shuffled-label control's upper bound, AND a
+   zero-shot check on gpt-oss-20b's own conversations (12 prompts, generated as one batch).
 
-Gate = held-out probe's CI above the control's AND zero-shot check passes. Accuracy itself is
-reported, not thresholded: the paper gives no held-out number to compare against.
-
-The gate verdict uses only the pre-set gate layer (12, the demo's TEST_LAYER_IX) and the demo's
-4-role probe, so no layer is selected after seeing results. A 5-role probe that adds the tool tag
-is also reported, because the protocol's replication set uses tool tags.
-
-Run on the GPU box with the upstream venv, from anywhere:
-    $UPSTREAM/.venv/bin/python scripts/stage0_gate.py --upstream $UPSTREAM --out outputs/stage0
+Zero-shot generation doesn't need the probe, so it can run in a second process alongside extraction:
+    $PY scripts/stage0_gate.py --upstream $UP --out outputs/stage0 --generate-zero-shot-only &
+    $PY scripts/stage0_gate.py --upstream $UP --out outputs/stage0 --zero-shot-dir outputs/stage0
+Without --zero-shot-dir the main run generates the zero-shot conversations itself after extraction.
 """
 
 from __future__ import annotations
@@ -48,17 +42,22 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--upstream", required=True, type=Path, help="Path to the upstream repo clone")
     p.add_argument("--out", type=Path, default=Path("outputs/stage0"))
     p.add_argument("--cache-dir", default="/workspace/hf")
-    p.add_argument("--n-samples", type=int, default=300, help="Source texts (demo uses 150; paper 250-400)")
-    p.add_argument("--max-seqlen", type=int, default=512)
+    p.add_argument("--n-samples", type=int, default=250, help="Base texts (paper: 250)")
+    p.add_argument("--max-seqlen", type=int, default=1024, help="Content tokens per text (paper: 1024)")
+    p.add_argument("--filler-min", type=int, default=32)
+    p.add_argument("--filler-max", type=int, default=256)
+    p.add_argument("--dev-frac", type=float, default=0.2)
     p.add_argument("--test-frac", type=float, default=0.2)
-    p.add_argument("--layers", default="0,4,8,12,16,20")
-    p.add_argument("--gate-layer", type=int, default=12)
+    p.add_argument("--layers", default="8,12,16,20", help="Candidate layers; dev picks one")
     p.add_argument("--min-cotness", type=float, default=0.70,
                    help="Zero-shot floor on mean CoTness of the model's own CoT tokens (paper: 0.85)")
-    p.add_argument("--zs-max-new-tokens", type=int, default=1024)
+    p.add_argument("--zs-max-new-tokens", type=int, default=4096)
     p.add_argument("--min-zs-convs", type=int, default=8, help="Fewest complete conversations for a valid check")
-    p.add_argument("--C", type=float, default=5.0e-3, help="Demo's logistic regression C")
-    p.add_argument("--batch-size", type=int, default=32)
+    p.add_argument("--generate-zero-shot-only", action="store_true",
+                   help="Generate zero-shot conversations and their activations into --out, then exit")
+    p.add_argument("--zero-shot-dir", type=Path, default=None,
+                   help="Wait for and load zero-shot outputs from a --generate-zero-shot-only run here")
+    p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--n-boot", type=int, default=1000)
     p.add_argument("--seed", type=int, default=123)
     return p.parse_args()
@@ -99,7 +98,8 @@ def run_gptoss_custom(model, input_ids, attention_mask, return_hidden_states: bo
     return {"logits": out.logits, "all_pre_mlp_hidden_states": pre_mlp, "all_hidden_states": post_layer}
 
 
-def load_raw_texts(n_samples: int, seed: int) -> list[dict]:
+def load_raw_texts(n_content: int, n_filler: int, seed: int) -> tuple[list[dict], list[dict]]:
+    """Content and filler texts, half C4 and half Dolma3 each, drawn consecutively so they never overlap."""
     from datasets import load_dataset
 
     def take(ds, n, source):
@@ -114,8 +114,12 @@ def load_raw_texts(n_samples: int, seed: int) -> list[dict]:
     c4 = load_dataset("allenai/c4", "en", split="validation", streaming=True).shuffle(seed=seed, buffer_size=50_000)
     dolma = load_dataset("allenai/dolma3_mix-150B-1025", split="train", revision="3a8349c",
                          streaming=True).shuffle(seed=seed, buffer_size=50_000)
-    half = n_samples // 2
-    return take(c4, half, "c4") + take(dolma, n_samples - half, "dolma3")
+    hc, hf = n_content // 2, n_filler // 2
+    c4_rows = take(c4, hc + hf, "c4")
+    dolma_rows = take(dolma, (n_content - hc) + (n_filler - hf), "dolma3")
+    content = c4_rows[:hc] + dolma_rows[:n_content - hc]
+    filler = c4_rows[hc:] + dolma_rows[n_content - hc:]
+    return content, filler
 
 
 def render_single_role_gptoss(role: str, content: str) -> str:
@@ -132,30 +136,66 @@ def render_single_role_gptoss(role: str, content: str) -> str:
     return f"<|start|>{header}{content}<|end|>"
 
 
-def build_input_df(raw: list[dict], tokenizer, max_seqlen: int) -> pd.DataFrame:
-    ids = tokenizer([r["text"] for r in raw], add_special_tokens=False, padding=False,
+def render_with_filler(role: str, content: str, filler: str) -> str:
+    """Paper G.1: assistant content follows a closed thinking block of filler; other roles get it prepended."""
+    if role == "assistant":
+        return render_single_role_gptoss("cot", filler) + render_single_role_gptoss("assistant", content)
+    return filler + render_single_role_gptoss(role, content)
+
+
+def slice_filler(stream: list[int], lengths) -> list[list[int]]:
+    """Consecutive, non-overlapping chunks of the filler token stream, one per length."""
+    lengths = [int(n) for n in lengths]
+    if sum(lengths) > len(stream):
+        raise ValueError(f"filler pool has {len(stream)} tokens, need {sum(lengths)}")
+    starts = np.cumsum([0] + lengths[:-1])
+    return [list(stream[s:s + n]) for s, n in zip(starts, lengths)]
+
+
+def build_input_df(content: list[dict], filler: list[dict], tokenizer, max_seqlen: int,
+                   filler_range: tuple[int, int], rng: np.random.Generator) -> pd.DataFrame:
+    """One row per (base text, role). Every role of a base text shares the same filler."""
+    ids = tokenizer([r["text"] for r in content], add_special_tokens=False, padding=False,
                     truncation=True, max_length=max_seqlen).input_ids
     texts = tokenizer.batch_decode(ids)
-    rows = [{"base_seq_ix": b, "source": raw[b]["source"], "role": role,
-             "prompt": render_single_role_gptoss(role, t)}
+    stream = [t for seq in tokenizer([r["text"] for r in filler], add_special_tokens=False).input_ids for t in seq]
+    lengths = rng.integers(filler_range[0], filler_range[1] + 1, size=len(texts))
+    fillers = tokenizer.batch_decode(slice_filler(stream, lengths))
+    rows = [{"base_seq_ix": b, "source": content[b]["source"], "role": role, "content": t,
+             "filler": fillers[b], "filler_len": int(lengths[b]),
+             "prompt": render_with_filler(role, t, fillers[b])}
             for b, t in enumerate(texts) for role in ALL_ROLES]
     return pd.DataFrame(rows).assign(prompt_ix=lambda d: range(len(d)))
 
 
+def target_role_tokens(lab: pd.DataFrame, prompts: pd.DataFrame) -> pd.DataFrame:
+    """Keep each prompt's content tokens labelled with its own target role, dropping filler and tags."""
+    m = lab.merge(prompts.rename(columns={"role": "target_role"}), on="prompt_ix", how="left")
+    keep = m["is_content"].astype(bool) & (m["role"] == m["target_role"])
+    return m[keep].drop(columns="target_role").reset_index(drop=True)
+
+
 # ---------------------------------------------------------------- splits, control, verdict
 
-def split_by_source(tok: pd.DataFrame, test_frac: float, rng: np.random.Generator) -> pd.Series:
-    """Test mask holding out whole source texts, so every tagged copy of a text sits on one side."""
-    bases = tok["base_seq_ix"].unique()
-    test = rng.choice(bases, size=max(1, int(len(bases) * test_frac)), replace=False)
-    return tok["base_seq_ix"].isin(test)
+def split_three_way(tok: pd.DataFrame, dev_frac: float, test_frac: float, rng: np.random.Generator) -> pd.Series:
+    """Fold per token ('train' / 'dev' / 'test'), holding out whole source texts."""
+    bases = rng.permutation(tok["base_seq_ix"].unique())
+    n_test, n_dev = int(len(bases) * test_frac), int(len(bases) * dev_frac)
+    fold = {b: "test" for b in bases[:n_test]}
+    fold |= {b: "dev" for b in bases[n_test:n_test + n_dev]}
+    fold |= {b: "train" for b in bases[n_test + n_dev:]}
+    return tok["base_seq_ix"].map(fold)
 
 
-def split_by_prompt(tok: pd.DataFrame, test_frac: float, rng: np.random.Generator) -> pd.Series:
-    """The demo's split: holds out (text, tag) variants, so a text's other tags can sit in train."""
-    prompts = tok["prompt_ix"].unique()
-    test = rng.choice(prompts, size=max(1, int(len(prompts) * test_frac)), replace=False)
-    return tok["prompt_ix"].isin(test)
+def c_grid() -> list[float]:
+    """cuML's inverse regularization C = 1 / lambda over the paper's lambda grid {1e-4, ..., 1e3}."""
+    return [10.0 ** -k for k in range(-4, 4)]
+
+
+def select_on_dev(dev: pd.DataFrame) -> tuple[int, float]:
+    """Best dev accuracy; ties go to the smaller C (stronger regularization), then the lower layer."""
+    best = dev.assign(acc=dev["dev_acc"].round(6)).sort_values(["acc", "C", "layer"], ascending=[False, True, True])
+    return int(best.iloc[0]["layer"]), float(best.iloc[0]["C"])
 
 
 def shuffled_labels(tok: pd.DataFrame, roles: tuple[str, ...], rng: np.random.Generator) -> pd.Series:
@@ -238,26 +278,78 @@ def progress(msg: str) -> None:
     print(f"[stage0 +{(time.time() - _T_START) / 60:.1f}m] {msg}", flush=True)
 
 
-def generate_conversations(model, tokenizer, prompts: list[str], max_new_tokens: int) -> list[dict]:
+def split_generations(prompts: list[str], raws: list[str], n_new: list[int]) -> tuple[list[dict], list[dict]]:
+    """Parsed complete conversations, plus a record of every raw generation (complete or not)."""
+    convs, raw_log = [], []
+    for p, raw, n in zip(prompts, raws, n_new):
+        parsed = parse_harmony(raw)
+        raw_log.append({"prompt": p, "complete": parsed is not None, "n_new_tokens": int(n), "raw": raw})
+        if parsed is not None:
+            convs.append({"prompt": p, "cot": parsed[0], "final": parsed[1]})
+    return convs, raw_log
+
+
+def generate_batched(model, tokenizer, prompts: list[str], max_new_tokens: int) -> tuple[list[str], list[int]]:
+    """Greedy generation for all prompts in one left-padded batch (time = the longest answer, not the sum)."""
     import torch
 
-    convs = []
-    for i, p in enumerate(prompts, 1):
-        ids = tokenizer.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True,
-                                            return_tensors="pt", return_dict=True).to(model.device)
-        with torch.no_grad():
-            out = model.generate(**ids, max_new_tokens=max_new_tokens, do_sample=False)
-        n_new = out.shape[1] - ids["input_ids"].shape[1]
-        raw = tokenizer.decode(out[0, ids["input_ids"].shape[1]:], skip_special_tokens=False)
-        parsed = parse_harmony(raw)
-        progress(f"zero-shot {i}/{len(prompts)}: {n_new} tokens, {'complete' if parsed else 'incomplete, dropped'}")
-        if parsed is None:
-            continue
-        cot, final = parsed
-        convs.append({"prompt": p, "cot": cot, "final": final, "text": tokenizer.apply_chat_template(
-            [{"role": "user", "content": p}, {"role": "assistant", "thinking": cot, "content": final}],
-            tokenize=False)})
-    return convs
+    enc = tokenizer.apply_chat_template([[{"role": "user", "content": p}] for p in prompts], add_generation_prompt=True,
+                                        return_tensors="pt", return_dict=True, padding=True).to(model.device)
+    with torch.no_grad():
+        out = model.generate(**enc, max_new_tokens=max_new_tokens, do_sample=False)
+    new = out[:, enc["input_ids"].shape[1]:]
+    n_new = (new != tokenizer.pad_token_id).sum(1).tolist()
+    return tokenizer.batch_decode(new, skip_special_tokens=False), n_new
+
+
+def zero_shot_activations(model, tokenizer, convs: list[dict], layers: list[int]):
+    """Activations of complete conversations at every candidate layer, plus their labelled token table."""
+    import torch
+    from torch.utils.data import DataLoader
+    from demo.simple_test_helpers import (ReconstructableTextDataset, label_gptoss_content_roles,
+                                          run_and_export_states, stack_collate)
+
+    texts = [tokenizer.apply_chat_template(
+        [{"role": "user", "content": c["prompt"]}, {"role": "assistant", "thinking": c["cot"], "content": c["final"]}],
+        tokenize=False) for c in convs]
+    dl = DataLoader(ReconstructableTextDataset(texts, tokenizer, max_length=8192, prompt_ix=list(range(len(convs)))),
+                    batch_size=1, shuffle=False, collate_fn=stack_collate)
+    res = run_and_export_states(model, tokenizer, run_model_return_states=run_gptoss_custom, dl=dl,
+                                layers_to_keep_acts=layers)
+    tok = (label_gptoss_content_roles(res["sample_df"].assign(sample_ix=lambda d: range(len(d))))
+           .pipe(lambda d: d[d["is_content"] & d["role"].isin(DEMO_ROLES)]).reset_index(drop=True))
+    hs = res["all_hs"][tok["sample_ix"].to_numpy()].to(torch.float16)
+    return tok.assign(sample_ix=range(len(tok))), hs
+
+
+def run_zero_shot(model, tokenizer, layers: list[int], max_new_tokens: int, out: Path) -> dict:
+    """Generate, save raw outputs and conversations, extract activations; returns what the gate needs."""
+    import torch
+
+    raws, n_new = generate_batched(model, tokenizer, ZERO_SHOT_PROMPTS, max_new_tokens)
+    convs, raw_log = split_generations(ZERO_SHOT_PROMPTS, raws, n_new)
+    progress(f"zero-shot generated: {len(convs)}/{len(raws)} complete, "
+             f"token counts {sorted(n_new)}")
+    (out / "zero_shot_raw.json").write_text(json.dumps(raw_log, indent=2))
+    (out / "zero_shot_conversations.json").write_text(json.dumps(convs, indent=2))
+    zs = {"convs": convs, "layers": layers, "tok": None, "hs": None}
+    if convs:
+        zs["tok"], zs["hs"] = zero_shot_activations(model, tokenizer, convs, layers)
+    torch.save(zs, out / "zero_shot.pt.tmp")
+    (out / "zero_shot.pt.tmp").rename(out / "zero_shot.pt")  # appears only once complete
+    progress("zero-shot activations saved")
+    return zs
+
+
+def wait_for_zero_shot(directory: Path, timeout_s: int = 3 * 3600) -> dict:
+    import torch
+
+    path, t = directory / "zero_shot.pt", time.time()
+    while not path.exists():
+        if time.time() - t > timeout_s:
+            raise SystemExit(f"timed out waiting for {path}")
+        time.sleep(15)
+    return torch.load(path, weights_only=False)
 
 
 # ---------------------------------------------------------------- probes
@@ -286,22 +378,21 @@ def boot_ci(per_text: pd.DataFrame, n_boot: int, rng: np.random.Generator) -> tu
     return float(acc), float(lo), float(hi)
 
 
-def run_probe(hs, df: pd.DataFrame, roles: tuple[str, ...], train_mask, test_mask, label_col: str,
-              group_col: str, C: float, n_boot: int, rng) -> tuple[dict, object]:
+def fit_and_score(hs, df: pd.DataFrame, roles: tuple[str, ...], train_mask, eval_mask, label_col: str, C: float):
+    """Fit on train_mask rows, return (probe, per-text correct counts on eval_mask rows)."""
     import cupy
     import torch
 
     rmap = {r: i for i, r in enumerate(roles)}
-    tr, te = df[train_mask], df[test_mask]
+    tr, ev = df[train_mask], df[eval_mask]
     x_tr = cupy.asarray(hs[tr["sample_ix"].to_numpy()].to(torch.float32))
-    x_te = cupy.asarray(hs[te["sample_ix"].to_numpy()].to(torch.float32))
-    y_tr = cupy.asarray(tr[label_col].map(rmap).to_numpy())
-    y_te = cupy.asarray(te[label_col].map(rmap).to_numpy())
-    clf = fit_lr(x_tr, y_tr, C)
-    acc, lo, hi = boot_ci(per_text_correct(clf, x_te, y_te, te[group_col].to_numpy()), n_boot, rng)
-    del x_tr, x_te
+    clf = fit_lr(x_tr, cupy.asarray(tr[label_col].map(rmap).to_numpy()), C)
+    del x_tr
+    x_ev = cupy.asarray(hs[ev["sample_ix"].to_numpy()].to(torch.float32))
+    per_text = per_text_correct(clf, x_ev, cupy.asarray(ev[label_col].map(rmap).to_numpy()), ev["base_seq_ix"].to_numpy())
+    del x_ev
     cupy.get_default_memory_pool().free_all_blocks()
-    return {"acc": acc, "ci_lo": lo, "ci_hi": hi, "n_train_tok": len(tr), "n_test_tok": len(te)}, clf
+    return clf, per_text
 
 
 def confusion(clf, hs, df: pd.DataFrame, roles: tuple[str, ...]) -> dict:
@@ -328,14 +419,18 @@ def main() -> None:
         raise SystemExit(f"Demo needs transformers v5, found {transformers.__version__}")
 
     layers = [int(x) for x in args.layers.split(",")]
-    assert args.gate_layer in layers, "gate layer must be among extracted layers"
     args.out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(args.seed)
     t0 = time.time()
 
     model, tokenizer = load_model(args.cache_dir)
     progress("model loaded")
-    input_df = build_input_df(load_raw_texts(args.n_samples, args.seed), tokenizer, args.max_seqlen)
+    if args.generate_zero_shot_only:
+        run_zero_shot(model, tokenizer, layers, args.zs_max_new_tokens, args.out)
+        return
+
+    content, filler = load_raw_texts(args.n_samples, args.n_samples, args.seed)
+    input_df = build_input_df(content, filler, tokenizer, args.max_seqlen, (args.filler_min, args.filler_max), rng)
     max_len = int(tokenizer(input_df["prompt"].tolist(), padding=True, return_tensors="pt")["attention_mask"].sum(1).max())
     dl = DataLoader(ReconstructableTextDataset(input_df["prompt"].tolist(), tokenizer, max_length=max_len,
                                                prompt_ix=input_df["prompt_ix"].tolist()),
@@ -343,102 +438,88 @@ def main() -> None:
     res = run_and_export_states(model, tokenizer, run_model_return_states=run_gptoss_custom, dl=dl,
                                 layers_to_keep_acts=layers)
     t_extract = time.time() - t0
-    progress(f"activations extracted for {len(input_df)} prompts")
+    progress(f"activations extracted for {len(input_df)} prompts (max {max_len} tokens)")
 
-    # Zero-shot conversations: generate, then extract their activations while the model is loaded.
-    convs = generate_conversations(model, tokenizer, ZERO_SHOT_PROMPTS, args.zs_max_new_tokens)
-    (args.out / "zero_shot_conversations.json").write_text(json.dumps(convs, indent=2))
-    zs_tok, zs_hs = None, None
-    if convs:
-        zs_dl = DataLoader(ReconstructableTextDataset([c["text"] for c in convs], tokenizer, max_length=8192,
-                                                      prompt_ix=list(range(len(convs)))),
-                           batch_size=1, shuffle=False, collate_fn=stack_collate)
-        zs_res = run_and_export_states(model, tokenizer, run_model_return_states=run_gptoss_custom, dl=zs_dl,
-                                       layers_to_keep_acts=[args.gate_layer])
-        zs_hs = zs_res["all_hs"][:, 0, :].to(torch.float16)
-        zs_tok = (label_gptoss_content_roles(zs_res["sample_df"].assign(sample_ix=lambda d: range(len(d))))
-                  .pipe(lambda d: d[d["is_content"] & d["role"].isin(DEMO_ROLES)]).reset_index(drop=True))
-    progress(f"zero-shot activations extracted ({len(convs)} complete conversations)")
+    zs = None
+    if args.zero_shot_dir is None:
+        zs = run_zero_shot(model, tokenizer, layers, args.zs_max_new_tokens, args.out)
     del model
     torch.cuda.empty_cache()
 
-    sample_df = res["sample_df"].assign(sample_ix=lambda d: range(len(d)))
-    all_hs = res.pop("all_hs")
+    # Keep only each prompt's own-role content tokens: filler and tag tokens are never trained on.
+    lab = label_gptoss_content_roles(res["sample_df"].assign(sample_ix=lambda d: range(len(d))))
+    tok = target_role_tokens(lab, input_df[["prompt_ix", "role", "base_seq_ix", "source"]])
+    all_hs = res.pop("all_hs")[tok["sample_ix"].to_numpy()]
     hs = {l: all_hs[:, j, :].to(torch.float16) for j, l in enumerate(layers)}
     del all_hs
-    tok = (label_gptoss_content_roles(sample_df)
-           .pipe(lambda d: d[d["is_content"] & d["role"].notna()])
-           .merge(input_df[["prompt_ix", "base_seq_ix", "source"]], on="prompt_ix", how="left")
-           .reset_index(drop=True))
+    tok["sample_ix"] = range(len(tok))
+    counts = tok.groupby("role").size().to_dict()  # same content under every tag: should be equal
 
-    # Sanity: same content under every tag means equal token counts per role.
-    counts = tok.groupby("role").size().to_dict()
-
-    # Splits. Source-text split (the gate) and the demo's per-variant split (for comparison).
-    tok["test_src"] = split_by_source(tok, args.test_frac, rng)
-    tok["test_demo"] = split_by_prompt(tok, 0.1, rng)
+    tok["fold"] = split_three_way(tok, args.dev_frac, args.test_frac, rng)
     tok["shuffled_role"] = shuffled_labels(tok, ALL_ROLES, rng)
-    bases = tok["base_seq_ix"].unique()
-    test_bases = set(tok.loc[tok["test_src"], "base_seq_ix"].unique())
+    folds = {f: sorted(int(b) for b in tok.loc[tok["fold"] == f, "base_seq_ix"].unique()) for f in ("train", "dev", "test")}
 
-    progress(f"fitting probes: 2 role sets x {len(layers)} layers x 3 fits")
-    rows, probes = [], {}
-    for roles_name, roles in (("4role_demo", DEMO_ROLES), ("5role_with_tool", ALL_ROLES)):
-        d = tok[tok["role"].isin(roles)].reset_index(drop=True)
-        d_ctrl = d[d["shuffled_role"].isin(roles)].reset_index(drop=True)
-        src_test, ctrl_test, demo_test = d["test_src"], d_ctrl["test_src"], d["test_demo"]
-        for layer in layers:
-            for split, label, frame, test_mask, group in (
-                ("source_text", "role", d, src_test, "base_seq_ix"),
-                ("source_text", "shuffled_role", d_ctrl, ctrl_test, "base_seq_ix"),
-                ("demo_prompt_ix", "role", d, demo_test, "prompt_ix"),
-            ):
-                r, clf = run_probe(hs[layer], frame, roles, ~test_mask, test_mask, label, group,
-                                   args.C, args.n_boot, rng)
-                rows.append({"roles": roles_name, "layer": layer, "split": split, "labels": label, **r})
-                print(rows[-1], flush=True)
-                if split == "source_text" and label == "role":
-                    probes[(roles_name, layer)] = clf
+    # Selection on dev: 4-role probe, every candidate layer x the paper's lambda grid.
+    d4 = tok[tok["role"].isin(DEMO_ROLES)].reset_index(drop=True)
+    progress(f"dev selection: {len(layers)} layers x {len(c_grid())} lambdas")
+    dev_rows = []
+    for layer in layers:
+        for C in c_grid():
+            _, pt = fit_and_score(hs[layer], d4, DEMO_ROLES, d4["fold"] == "train", d4["fold"] == "dev", "role", C)
+            dev_rows.append({"layer": layer, "C": C, "lambda": 1 / C, "dev_acc": pt["sum"].sum() / pt["count"].sum()})
+            print(dev_rows[-1], flush=True)
+    dev = pd.DataFrame(dev_rows)
+    dev.to_csv(args.out / "dev_selection.csv", index=False)
+    gate_layer, C = select_on_dev(dev)
+    progress(f"frozen: layer {gate_layer}, C {C:g} (lambda {1 / C:g})")
 
-    results = pd.DataFrame(rows)
-    results.to_csv(args.out / "probe_accuracy.csv", index=False)
-
-    def get(roles, layer, split, labels):
-        return results.query("roles == @roles and layer == @layer and split == @split and labels == @labels").iloc[0]
-
-    real = get("4role_demo", args.gate_layer, "source_text", "role")
-    ctrl = get("4role_demo", args.gate_layer, "source_text", "shuffled_role")
+    # Held-out: refit on train + dev at the frozen choice, score test once.
+    fit_mask, test_mask = d4["fold"] != "test", d4["fold"] == "test"
+    probe4, pt = fit_and_score(hs[gate_layer], d4, DEMO_ROLES, fit_mask, test_mask, "role", C)
+    real = dict(zip(("acc", "ci_lo", "ci_hi"), boot_ci(pt, args.n_boot, rng)))
+    d4c = tok[tok["shuffled_role"].isin(DEMO_ROLES)].reset_index(drop=True)
+    _, pt = fit_and_score(hs[gate_layer], d4c, DEMO_ROLES, d4c["fold"] != "test", d4c["fold"] == "test", "shuffled_role", C)
+    ctrl = dict(zip(("acc", "ci_lo", "ci_hi"), boot_ci(pt, args.n_boot, rng)))
+    probe5, pt = fit_and_score(hs[gate_layer], tok, ALL_ROLES, tok["fold"] != "test", tok["fold"] == "test", "role", C)
+    five = dict(zip(("acc", "ci_lo", "ci_hi"), boot_ci(pt, args.n_boot, rng)))
     heldout_passed = gate_passes(real, ctrl)
+    progress(f"held-out: {real['acc']:.3f} [{real['ci_lo']:.3f}, {real['ci_hi']:.3f}] vs control {ctrl['acc']:.3f}")
 
-    zs = {"passed": False, "reason": f"only {len(convs)} complete conversations"}
-    if zs_tok is not None and len(convs) >= args.min_zs_convs:
+    # Zero-shot: score the model's own conversations with the frozen 4-role probe.
+    if zs is None:
+        progress("waiting for zero-shot outputs")
+        zs = wait_for_zero_shot(args.zero_shot_dir)
+    n_convs = len(zs["convs"])
+    zs_out = {"passed": False, "reason": f"only {n_convs} complete conversations"}
+    if zs["tok"] is not None and n_convs >= args.min_zs_convs:
         import cupy
-        clf = probes[("4role_demo", args.gate_layer)]
-        proba = cupy.asnumpy(clf.predict_proba(cupy.asarray(zs_hs[zs_tok["sample_ix"].to_numpy()].to(torch.float32))))
-        zs_df = pd.concat([zs_tok[["prompt_ix", "role"]].reset_index(drop=True),
+        zs_hs = zs["hs"][:, zs["layers"].index(gate_layer), :]
+        proba = cupy.asnumpy(probe4.predict_proba(cupy.asarray(zs_hs[zs["tok"]["sample_ix"].to_numpy()].to(torch.float32))))
+        zs_df = pd.concat([zs["tok"][["prompt_ix", "role"]].reset_index(drop=True),
                            pd.DataFrame(proba, columns=list(DEMO_ROLES))], axis=1)
-        zs = zero_shot_verdict(zs_df, DEMO_ROLES, args.min_cotness)
-        zs["cotness_ci"] = cotness_ci(zs_df, args.n_boot, rng)
-    zs["n_conversations"] = len(convs)
-    passed = bool(heldout_passed and zs["passed"])
+        zs_out = zero_shot_verdict(zs_df, DEMO_ROLES, args.min_cotness)
+        zs_out["cotness_ci"] = cotness_ci(zs_df, args.n_boot, rng)
+    zs_out["n_conversations"] = n_convs
+    passed = bool(heldout_passed and zs_out["passed"])
 
-    gate_test = tok[tok["role"].isin(DEMO_ROLES) & tok["base_seq_ix"].isin(test_bases)]
     summary = {
         "gate": {
-            "rule": f"4-role probe at layer {args.gate_layer}. Held-out (source-text split): 95% CI lower bound "
-                    f"above the shuffled-label control's upper bound. Zero-shot: on >= {args.min_zs_convs} "
+            "rule": f"4-role probe at the dev-selected layer and lambda. Held-out (source-text split): 95% CI lower "
+                    f"bound above the shuffled-label control's upper bound. Zero-shot: on >= {args.min_zs_convs} "
                     f"conversations, mean CoTness on the model's own CoT >= {args.min_cotness}, and user and "
                     f"assistant tokens score highest on their own role.",
             "passed": passed,
             "heldout_passed": heldout_passed,
-            "zero_shot": zs,
-            "accuracy": [real.acc, real.ci_lo, real.ci_hi],
-            "control": [ctrl.acc, ctrl.ci_lo, ctrl.ci_hi],
-            "selectivity": real.acc - ctrl.acc,
+            "zero_shot": zs_out,
+            "frozen": {"layer": gate_layer, "C": C, "lambda": 1 / C},
+            "accuracy": [real["acc"], real["ci_lo"], real["ci_hi"]],
+            "control": [ctrl["acc"], ctrl["ci_lo"], ctrl["ci_hi"]],
+            "selectivity": real["acc"] - ctrl["acc"],
         },
-        "confusion_gate_layer": confusion(probes[("4role_demo", args.gate_layer)], hs[args.gate_layer], gate_test, DEMO_ROLES),
+        "five_role_heldout": [five["acc"], five["ci_lo"], five["ci_hi"]],
+        "confusion_gate_layer": confusion(probe4, hs[gate_layer], d4[test_mask], DEMO_ROLES),
         "tokens_per_role": counts,
-        "n_source_texts": int(len(bases)), "n_test_texts": len(test_bases),
+        "n_texts_per_fold": {f: len(b) for f, b in folds.items()},
         "seconds_extract": round(t_extract, 1), "seconds_total": round(time.time() - t0, 1),
         "args": {k: str(v) for k, v in vars(args).items()},
         "versions": {"python": platform.python_version(), "torch": torch.__version__,
@@ -446,7 +527,7 @@ def main() -> None:
     }
     (args.out / "gate.json").write_text(json.dumps(summary, indent=2, default=float))
     with open(args.out / "probes.pkl", "wb") as f:
-        pickle.dump({"probes": probes, "layers": layers, "test_bases": sorted(int(b) for b in test_bases)}, f)
+        pickle.dump({"probe_4role": probe4, "probe_5role": probe5, "layer": gate_layer, "C": C, "folds": folds}, f)
 
     print(json.dumps(summary["gate"], indent=2, default=float))
     print("GATE", "PASSED" if passed else "FAILED")

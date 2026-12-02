@@ -1,6 +1,9 @@
 """Exploratory Stage 0 diagnosis: why are the demo's probe accuracies low and uneven?
 
 Run after the gate, on the same pod. Everything here is exploratory (chosen after seeing results).
+It was written for run 1's demo-recipe gate and imports helpers from it, so it doesn't run against the
+current paper-recipe stage0_gate.py. To rerun it, put `git show cd87d37:scripts/stage0_gate.py` beside it.
+Results are in issue #1 and ADR 0001.
 Checks, cheapest first, each against a stated prediction:
   1. Probe fit: refit layer-12 activations raw (demo), standardized (cuML), and with scikit-learn
      on CPU. If the fit is failing, standardized / CPU fits jump well above the raw fit.

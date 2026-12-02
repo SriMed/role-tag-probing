@@ -23,18 +23,20 @@ def tok():
     return pd.DataFrame(rows)
 
 
-def test_source_split_keeps_every_tag_of_a_text_on_one_side(tok):
-    test = gate.split_by_source(tok, test_frac=0.2, rng=np.random.default_rng(0))
-    sides = tok.assign(test=test).groupby("base_seq_ix")["test"].nunique()
-    assert (sides == 1).all()
-    assert tok.loc[test, "base_seq_ix"].nunique() == 4
+def test_three_way_split_keeps_every_tag_of_a_text_in_one_fold(tok):
+    fold = gate.split_three_way(tok, dev_frac=0.2, test_frac=0.2, rng=np.random.default_rng(0))
+    assert set(fold) == {"train", "dev", "test"}
+    assert (tok.assign(fold=fold).groupby("base_seq_ix")["fold"].nunique() == 1).all()
+    per_fold = tok.assign(fold=fold).groupby("fold")["base_seq_ix"].nunique()
+    assert per_fold["test"] == 4 and per_fold["dev"] == 4 and per_fold["train"] == 12
 
 
-def test_demo_split_leaks_texts_across_sides(tok):
-    """Why the demo split can't be the gate: some text lands on both sides."""
-    test = gate.split_by_prompt(tok, test_frac=0.1, rng=np.random.default_rng(0))
-    sides = tok.assign(test=test).groupby("base_seq_ix")["test"].nunique()
-    assert (sides == 2).any()
+def test_three_way_split_folds_are_disjoint_and_seeded(tok):
+    a = gate.split_three_way(tok, 0.2, 0.2, np.random.default_rng(5))
+    b = gate.split_three_way(tok, 0.2, 0.2, np.random.default_rng(5))
+    assert (a == b).all()
+    bases = {f: set(tok.loc[a == f, "base_seq_ix"]) for f in ("train", "dev", "test")}
+    assert not (bases["train"] & bases["dev"]) and not (bases["dev"] & bases["test"]) and not (bases["train"] & bases["test"])
 
 
 def test_shuffled_labels_are_constant_within_a_sequence(tok):
@@ -109,3 +111,98 @@ def test_cotness_ci_resamples_conversations():
     mean, lo, hi = gate.cotness_ci(df, 2000, np.random.default_rng(0))
     assert mean == pytest.approx(0.7)
     assert lo == pytest.approx(0.5) and hi == pytest.approx(0.9)
+
+
+# ---------------------------------------------------------------- paper recipe (Appendix G.1)
+
+def test_assistant_content_follows_a_closed_thinking_block_holding_the_filler():
+    p = gate.render_with_filler("assistant", "CONTENT", "FILLER")
+    assert p == ("<|start|>assistant<|channel|>analysis<|message|>FILLER<|end|>"
+                 "<|start|>assistant<|channel|>final<|message|>CONTENT<|end|>")
+
+
+@pytest.mark.parametrize("role", ["system", "user", "cot", "tool"])
+def test_other_roles_get_the_same_filler_prepended_before_the_tag(role):
+    p = gate.render_with_filler(role, "CONTENT", "FILLER")
+    assert p == "FILLER" + gate.render_single_role_gptoss(role, "CONTENT")
+    assert p.index("FILLER") < p.index("<|start|>")
+
+
+def test_slice_filler_takes_consecutive_disjoint_chunks():
+    chunks = gate.slice_filler(list(range(10)), [3, 2, 4])
+    assert chunks == [[0, 1, 2], [3, 4], [5, 6, 7, 8]]
+
+
+def test_slice_filler_refuses_to_reuse_text():
+    with pytest.raises(ValueError):
+        gate.slice_filler(list(range(5)), [3, 3])
+
+
+class _WordTokenizer:
+    """Whitespace tokenizer: one id per word, enough to check lengths and truncation."""
+
+    def __init__(self):
+        self.vocab = {}
+
+    def _ids(self, text):
+        return [self.vocab.setdefault(w, len(self.vocab)) for w in text.split()]
+
+    def __call__(self, texts, add_special_tokens=False, truncation=False, max_length=None, padding=False):
+        ids = [self._ids(t) for t in texts]
+        if truncation:
+            ids = [i[:max_length] for i in ids]
+        return type("Enc", (), {"input_ids": ids})()
+
+    def batch_decode(self, batch):
+        inv = {v: k for k, v in self.vocab.items()}
+        return [" ".join(inv[i] for i in ids) for ids in batch]
+
+
+def test_build_input_df_wraps_each_text_in_every_tag_with_one_shared_filler():
+    content = [{"text": "a b c d e f", "source": "c4"}, {"text": "g h i", "source": "dolma3"}]
+    filler = [{"text": "f1 f2 f3 f4 f5 f6 f7 f8 f9 f10", "source": "c4"}]
+    df = gate.build_input_df(content, filler, _WordTokenizer(), max_seqlen=4, filler_range=(2, 4),
+                             rng=np.random.default_rng(0))
+    assert len(df) == 2 * len(gate.ALL_ROLES)
+    assert df.groupby("base_seq_ix")["filler"].nunique().eq(1).all()
+    assert df["filler_len"].between(2, 4).all()
+    assert df.loc[df.base_seq_ix == 0, "content"].iloc[0] == "a b c d"  # truncated to max_seqlen
+    assert not set(df["filler"].str.split().sum()) & set("a b c d e f g h i".split())
+    row = df[(df.base_seq_ix == 1) & (df.role == "assistant")].iloc[0]
+    assert row.prompt == gate.render_with_filler("assistant", row.content, row.filler)
+
+
+def test_target_role_tokens_drop_filler_and_tag_tokens():
+    # Labeller output for one assistant prompt: prepended nothing, filler labelled cot, content assistant.
+    lab = pd.DataFrame({
+        "prompt_ix": [0] * 6 + [1] * 4,
+        "is_content": [False, True, True, False, True, True, False, True, True, False],
+        "role": [None, "cot", "cot", None, "assistant", "assistant", None, "user", "user", None],
+    })
+    prompts = pd.DataFrame({"prompt_ix": [0, 1], "role": ["assistant", "user"], "base_seq_ix": [7, 7]})
+    kept = gate.target_role_tokens(lab, prompts)
+    assert kept["role"].tolist() == ["assistant", "assistant", "user", "user"]
+    assert (kept["base_seq_ix"] == 7).all()
+
+
+def test_c_grid_is_inverse_of_the_paper_lambda_grid():
+    grid = gate.c_grid()
+    assert sorted(1 / c for c in grid) == pytest.approx([10.0 ** k for k in range(-4, 4)])
+
+
+def test_select_on_dev_picks_best_and_breaks_ties_toward_stronger_regularization():
+    dev = pd.DataFrame({"layer": [8, 8, 12, 12, 16], "C": [1.0, 0.01, 1.0, 0.01, 1.0],
+                        "dev_acc": [0.80, 0.90, 0.85, 0.90, 0.70]})
+    assert gate.select_on_dev(dev) == (8, 0.01)  # tie at 0.90: smaller C, then lower layer
+
+
+# ---------------------------------------------------------------- batched zero-shot
+
+def test_split_generations_keeps_complete_and_saves_every_raw_output():
+    ok = ("<|channel|>analysis<|message|>Think.<|end|>"
+          "<|start|>assistant<|channel|>final<|message|>Answer.<|return|>")
+    cut = "<|channel|>analysis<|message|>Thinking and thinking"
+    convs, raw = gate.split_generations(["p1", "p2"], [ok, cut], [40, 4096])
+    assert [c["prompt"] for c in convs] == ["p1"] and convs[0]["cot"] == "Think."
+    assert [r["complete"] for r in raw] == [True, False]
+    assert raw[1]["n_new_tokens"] == 4096 and raw[1]["raw"] == cut
