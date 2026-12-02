@@ -126,7 +126,7 @@ These are the main ways the design could mislead, and how each is handled.
 
 **E1: is the tag decodable? (core)**
 
-1. Retrain the perceived-role probes with the repo's demo notebook and confirm they separate tags on held-out neutral text.
+1. Retrain the perceived-role probes with the paper's recipe (Stage 0) and confirm they separate tags on held-out neutral text.
 2. Project the perceived-role directions out of the conflict-set activations and confirm the perceived-role probe now reads chance.
 3. Train a refitted linear probe and a small MLP probe per layer on what remains. Include a probe on random labels (selectivity baseline) and neutral web text under each tag (positive control).
 4. Report accuracy minus control accuracy per layer, split by token distance from the tag.
@@ -172,13 +172,13 @@ LEACE is linear, so the MLP probe is still needed.
 
 **Outputs.** Two figures: layer vs tag-decoding accuracy (residual probe, perceived-role probe, control, split by distance), and, if E3 runs, steering strength vs attack success with a benign-capability panel. Plus a notebook with pinned model version, seeds and commands, and the write-up.
 
-**Failure handling.** Perceived-role probes fail to replicate: record it and check the demo notebook before going on, since everything downstream depends on them. Positive control fails: stop and fix the data before any claim. Perceived-role probe does not reach chance after projection: switch to a stronger erasure method before reading E1. Model does not fit memory: use a quantized load or rented GPU, and note that switching models changes the question because the paper says gpt-oss-20b separates roles unusually well.
+**Failure handling.** Perceived-role probes fail to replicate: record it and check the training recipe against the paper's Appendix G before going on, since everything downstream depends on them. Positive control fails: stop and fix the data before any claim. Perceived-role probe does not reach chance after projection: switch to a stronger erasure method before reading E1. Model does not fit memory: use a quantized load or rented GPU, and note that switching models changes the question because the paper says gpt-oss-20b separates roles unusually well.
 
 ## 30-hour plan
 
 My estimates total about 37–50 hours against the sprint's 30 hours. E1 is the core. E3 comes second: it is the only test that bears on H1 versus H2, and E2 can't. E2 is optional. It needs the same graded attacks as E3, so dropping it saves only its analysis.
 
-1. **Stage 0, about 5–8 hours: reproduce the perceived-role probes.** Run the demo on gpt-oss-20b; most of the time is environment setup (the transformers version clash, RAPIDS cuML). *Gate:* probes separate tags on held-out neutral text. Concretely, using the paper's two validity criteria at layer 12 ([runbook](stage0-runbook.md)): the 4-role probe, split by source text, has a 95% CI lower bound above a shuffled-label control; and on gpt-oss-20b's own conversations, its CoT tokens average at least 0.70 CoTness (the paper reports 85%) while user and assistant tokens read as their own roles. The paper reports no held-out accuracy, so accuracy is reported without a bar. The demo's own split puts the same text in train and test under different tags, so it can't be used for the gate. If not, stop and diagnose before anything else.
+1. **Stage 0, about 5–8 hours: reproduce the perceived-role probes with the paper's recipe.** The repo's demo notebook simplifies that recipe. A first run with it reached only 0.78 held-out accuracy at layer 12, so Stage 0 now follows Appendix G of Ye et al. ([ADR 0001](decisions/0001-stage0-paper-recipe.md) records the change). *Data:* 250 base texts of 1,024 tokens from C4 and Dolma3, each wrapped in all five role tags, with content tokens only. For assistant content, random filler goes inside a closed thinking block before the content. The same filler is prepended before the tags for every other role, and filler tokens are never trained on. The paper doesn't specify the filler, so it is corpus text from a pool disjoint from the content, 32–256 tokens long, drawn uniformly. The demo's extraction and labelling code is reused. *Selection:* split by source text into train, dev and held-out test. On dev, choose the layer from {8, 12, 16, 20} and λ from the paper's grid of 10⁻⁴ to 10³ by the 4-role probe's accuracy, then freeze both. Refit on train plus dev and score held-out once. *Gate:* the paper's two validity criteria at the frozen layer. (1) Held-out: the 4-role probe's 95% CI lower bound on accuracy is above the shuffled-label control's upper bound. Accuracy is reported without a bar, because the paper gives no held-out number. (2) Zero-shot: gpt-oss-20b answers 12 fixed benign prompts, with a 4,096-token generation cap and every incomplete generation saved. On at least 8 complete conversations, its CoT tokens average at least 0.70 CoTness (the paper reports 85%), and user and assistant tokens read as their own roles. If either part fails, stop and diagnose before anything else.
 2. **Stage 1, about 10–14 hours: E1.** Build matched pairs, run the projection, train the residual probe with controls. *Gate:* positive control passes and the perceived-role probe is at chance after projection. If the gate fails, fix the erasure step before reading any result. The upper end allows for switching to LEACE.
 3. **Stage 2, about 8–12 hours: attack data.** Generate and grade the 626 attacks, which E3 needs for its outcome and its style direction. *Gate:* unsteered attack success is close to the paper's (61% styled, 10% destyled). If not, fix the pipeline before steering.
 4. **Stage 3, about 6–8 hours: E3.** Steering with target check and controls. If Stages 1 and 2 overrun, report E1 alone. Optional: E2's within-condition analysis on the same attacks, if time remains.
@@ -188,7 +188,7 @@ My estimates total about 37–50 hours against the sprint's 30 hours. E1 is the 
 
 **Minimum deliverable.** Whatever E1 shows, the write-up reports whether the perceived-role probes reproduce, how much tag information survives each erasure under matched conflicts, and which conclusions those measurements do and don't support.
 
-**Next step.** Stage 0: open the repo's demo notebook and run it end to end.
+**Next step.** Stage 0: implement the paper's recipe in the gate script, writing tests first for the filler construction and the three-way split, then run it on one rented GPU.
 
 ## Risks and open questions
 

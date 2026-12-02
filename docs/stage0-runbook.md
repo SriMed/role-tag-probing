@@ -86,7 +86,7 @@ cd /workspace/role-tag-probing && /workspace/upstream/.venv/bin/python scripts/s
 
 It also fits a 5-role probe that adds the tool tag, which the demo leaves out but the replication set (user-styled text under tool tags) needs.
 
-**The demo is not the paper's probe recipe.** The gate inherits the demo's simplifications. Appendix G of the paper ([arXiv 2603.12277](https://arxiv.org/abs/2603.12277)) differs in four ways:
+**The demo is not the paper's probe recipe** ([ADR 0001](decisions/0001-stage0-paper-recipe.md) moves Stage 0 to the paper's recipe; this section and the script still describe run 1's demo recipe until the script is updated). The gate inherits the demo's simplifications. Appendix G of [Ye et al.](https://arxiv.org/abs/2603.12277) differs in four ways:
 
 | | Paper (App. G.1–G.2) | Demo and gate |
 |---|---|---|
