@@ -33,7 +33,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | Stage 0, paper recipe | The gate passes, both parts ([runbook](stage0-runbook.md#3-run-the-gate)) | | Failed: held-out passed, zero-shot CoTness 0.42 on 11 complete conversations (#2) |
 | Stage 0, paper recipe | Held-out 4-role accuracy at the dev-selected layer and λ, source-text split | ~85% | 0.906 (95% CI 0.884–0.926) at layer 16, λ = 100 |
 | Stage 0, paper recipe | Zero-shot mean CoTness on the model's own CoT | | 0.42 (95% CI 0.39–0.45); CoT tokens split between CoT (0.42) and assistant (0.42) |
-| Stage 0 diagnosis (#3, exploratory) | Zero-shot CoTness on run 2's conversations with no-filler probes, per-conversation mean, unpadded, layer 16 | ~0.6 (range 0.5–0.7) | |
+| Stage 0 diagnosis (#3, exploratory) | Zero-shot CoTness on run 2's conversations with no-filler probes, per-conversation mean, unpadded, layer 16 | ~0.6 (range 0.5–0.7) | 0.693 (95% CI 0.598–0.785, bootstrap over 11 conversations); inside the range, near its top |
 | E1 | After projection, a refitted linear probe beats the shuffled-label control on the conflict pairs | | |
 | E1 | After LEACE fit on neutral text, a refitted linear probe still beats the control | | |
 | E1 | A small MLP probe beats the control where the linear probe doesn't | | |
