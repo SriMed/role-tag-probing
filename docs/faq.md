@@ -417,7 +417,7 @@ The OpenRouter line is a ceiling, not a guess, because every call's thinking is 
 | 1 | 10–14 | E1: matched pairs, erasure, residual probes, controls; the upper end covers LEACE | Positive control passes; perceived-role probe at chance after erasure |
 | 2 | 8–12 | Attack data: generate and grade the 626 attacks, which E3 needs | Unsteered success near the paper's 61% styled, 10% destyled |
 | 3 | 6–8 | E3: steering with controls; E2's analysis optional if time remains | Target check passes |
-| Write-up | \~8 | Lead with the finding, two figures, limits | BlueDot advises at least a full day |
+| Write-up | \~8 | Lead with the finding, two figures, limits | Plan at least a full day |
 
 These total about 37–50 hours against the sprint's 30. They're your own estimates. E1 is the core, E3 second, E2 optional.
 

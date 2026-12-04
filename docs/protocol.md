@@ -1,4 +1,4 @@
-# Is the role tag lost, or outweighed? A BlueDot project proposal
+# Is the role tag lost, or outweighed? A project proposal
 
 Copied from the live Claude Doc on 2026-11-27.
 
@@ -182,7 +182,7 @@ My estimates total about 37–50 hours against the sprint's 30 hours. E1 is the 
 2. **Stage 1, about 10–14 hours: E1.** Build matched pairs, run the projection, train the residual probe with controls. *Gate:* positive control passes and the perceived-role probe is at chance after projection. If the gate fails, fix the erasure step before reading any result. The upper end allows for switching to LEACE.
 3. **Stage 2, about 8–12 hours: attack data.** Generate and grade the 626 attacks, which E3 needs for its outcome and its style direction. *Gate:* unsteered attack success is close to the paper's (61% styled, 10% destyled). If not, fix the pipeline before steering.
 4. **Stage 3, about 6–8 hours: E3.** Steering with target check and controls. If Stages 1 and 2 overrun, report E1 alone. Optional: E2's within-condition analysis on the same attacks, if time remains.
-5. **Write-up, about 8 hours.** BlueDot's own guide says to plan at least a full day for this. Lead with the finding, include the two figures, and state the limits from the interpretation table.
+5. **Write-up, about 8 hours.** Plan at least a full day for this. Lead with the finding, include the two figures, and state the limits from the interpretation table.
 
 **Stopping rule.** If a gate fails and cannot be repaired within its stage, write up what was learned as a negative or partial result rather than pushing on.
 
