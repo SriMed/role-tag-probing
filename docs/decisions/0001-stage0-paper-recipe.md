@@ -1,6 +1,6 @@
 # ADR 0001: Stage 0 follows the paper's probe recipe, not the demo notebook
 
-- **Status:** accepted 2026-12-02. Corrections recorded 2026-12-03 after run 2 (see [Corrections after run 2](#corrections-after-run-2-2026-12-03)). The filler decision and the zero-shot bar are under review in #3.
+- **Status:** accepted 2026-12-02. Corrections recorded 2026-12-03 after run 2 (see [Corrections after run 2](#corrections-after-run-2-2026-12-03)). The filler decision and the zero-shot bar are amended by [ADR 0002](0002-stage0-partial-result.md).
 - **Supersedes:** the demo-recipe Stage 0 in `docs/protocol.md` as of commit 4f583b2 (quoted below).
 - **Issues:** #1 (demo recipe, closed), #2 (paper recipe)
 
