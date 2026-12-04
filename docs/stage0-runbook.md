@@ -16,6 +16,7 @@ Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role 
 4. **Walk each GPU step and ask what fails, what it costs, and how the run limits the damage.** The table below is the Stage 0 answer.
 5. **Parallelize:** anything that doesn't need another step's result runs at the same time.
 6. **Size the pod from the dry run's numbers:** pick the card, RAM and disk, state the hourly price and expected total, then record the forecasts.
+7. **Agent context has room for the whole run:** if the session is close to compaction, the agent posts a handoff to the issue and the user runs `/compact` (the agent can't) or resumes fresh, before the pod is created. Compaction mid-run stalls work while the pod bills.
 
 | Step | Failure | Containment |
 |---|---|---|
