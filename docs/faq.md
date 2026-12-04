@@ -178,6 +178,28 @@ The goal is to find out whether any tag information exists outside the direction
 
 Right after the tag token, tag information leaks in trivially through attention. The real question is whether it persists deep into the forged reasoning, many tokens later.
 
+### Without the filler control, could the perceived-role probe just be reading distance from the tag?
+
+Not as a shortcut it learned in training. The worry here is whether the probe reads closeness to the tag instead of the tag.
+
+**Why the paper has filler.** Appendix G.1 of [Ye, Cui and Hadfield-Menell](https://arxiv.org/abs/2603.12277) adds filler only for "nested reasoning" models, whose thinking block sits inside the assistant turn: `<assistant><think>…</think>CONTENT`. There, CoT content always comes right after `<think>` and assistant content right after `</think>`. A probe could then separate the two by counting tokens since a think tag. Random filler inside the closed thinking block breaks that link, and matching filler before the other roles keeps absolute positions equal.
+
+**Why gpt-oss doesn't need it.** In gpt-oss's chat format (Harmony), the reasoning (`analysis`) and the answer (`final`) are separate messages, each with its own header. Every training example is "header + the same 1,024 tokens", so each token sits at the same distance from its own tag under all five tags. Distance can't predict the label, so the probe can't learn it. The authors' gpt-oss config sets `nested_reasoning: false` with no prefixes, and their Appendix K describes these probes as trained at "identical token positions across all tag variants". Run 2 applied the nested-model control to gpt-oss, which the authors never did, and its CoTness fell from 0.69 to 0.46 ([ADR 0002](decisions/0002-stage0-partial-result.md)).
+
+**What distance can still do.** The tag's signal could still fade with distance, even if nothing in training rewarded proximity. An exploratory rescoring of the 11 Stage 0 conversations (`scripts/stage0_distance.py`, no-filler probe, layer 16) shows:
+
+| Distance from tag (tokens) | 0–31 | 32–127 | 128–511 | 512–1,023 | 1,024+ |
+| --- | --- | --- | --- | --- | --- |
+| CoT tokens read as CoT | 0.77 | 0.86 | 0.78 | 0.48 | 0.36 |
+| Assistant tokens read as assistant | 1.00 | 1.00 | 0.98 | 0.99 | 0.99 |
+| Conversations reaching the bin (CoT) | 11 | 11 | 7 | 5 | 3 |
+
+- **CoT fades after about 500 tokens, and the lost share goes to assistant** (0.44 at 512–1,023, 0.51 at 1,024+). The fade appears within each of the three long conversations, so it isn't just about which conversations run long.
+- **Assistant tokens don't fade** at the same distances. A probe that only worked near any tag would fail on both, so the probe isn't simply reading closeness to a tag.
+- **Distance is confounded with content here.** These CoTs run long because they degenerated: one restates its final answer in answer-style prose over and over, and another loops on one sentence. The paper finds style drives perceived role, so answer-like text reading as assistant fits a style effect as well as a fading tag. Tokens past 1,024 are also beyond the training length.
+
+So the probe can't have learned proximity as a shortcut, but how far the CoT tag's signal reaches is open. E1 handles this by reporting results by distance from the tag, with the cutoff N frozen on the dev split. Matched pairs hold content fixed across tags, which removes the content confound this rescoring has.
+
 ### How can E1 tell perceived role from tag-only information?
 
 Within a matched pair the text, and so the style, is identical. Any difference between the two copies' activations must come from the tag. So E1 never has to separate style from tag. It asks *where* the tag's effect lives.
