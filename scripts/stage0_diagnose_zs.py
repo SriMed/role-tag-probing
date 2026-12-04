@@ -16,8 +16,9 @@ and keeps run 2's 11 saved conversations fixed (no regeneration):
 
 Inputs from run 2 (`--run2`): zero_shot_conversations.json, zero_shot.pt, probes.pkl (for the folds) and
 gate.json (its frozen probe's held-out score shows whether this run rebuilt the same texts).
-Outputs (`--out`): diagnose_zs.json (summary tables) and zero_shot_probs_all.csv.gz (every token x recipe x
-layer x variant).
+Outputs (`--out`): diagnose_zs.json (summary tables), zero_shot_probs_all.csv.gz (every token x recipe x
+layer x variant) and probes_e1_layer.pkl (both recipes' probes at --e1-layer, with held-out CI and shuffled
+control, for E1's probe rule in #3).
 
 Usage, on the GPU pod from the repo root:
     $PY scripts/stage0_diagnose_zs.py --upstream /workspace/upstream --run2 outputs/stage0-run2 --out outputs/diag
@@ -45,6 +46,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--out", type=Path, default=Path("outputs/stage0-diag"))
     p.add_argument("--cache-dir", default="/workspace/hf")
     p.add_argument("--layers", default="8,12,16,20")
+    p.add_argument("--e1-layer", type=int, default=16, help="Layer of the probes E1 may use (rule fixed in #3)")
+    p.add_argument("--n-boot", type=int, default=1000)
     p.add_argument("--C", type=float, default=0.01, help="Run 2's frozen C (lambda 100); the dev grid was flat")
     p.add_argument("--n-samples", type=int, default=250)
     p.add_argument("--max-seqlen", type=int, default=1024)
@@ -182,12 +185,14 @@ def main() -> None:
         "unpadded": (zs_tok, lambda j: zs_hs[zs_tok["sample_ix"].to_numpy(), j, :]),
         "gardening": (gd_tok, lambda j: gd_hs[gd_tok["sample_ix"].to_numpy(), j, :]),
     }
-    frames, heldout, digests = [], [], {}
+    frames, heldout, digests, e1_probes = [], [], {}, {}
+    rng = np.random.default_rng(args.seed)
     for recipe in g.RECIPES:
         input_df, tok, hs = recipe_activations(model, tokenizer, content, filler, args, layers, recipe)
         tok["fold"] = tok["base_seq_ix"].map({b: f for f, bases in folds.items() for b in bases})
         if tok["fold"].isna().any():
             raise SystemExit("base texts missing from run 2's folds")
+        tok["shuffled_role"] = g.shuffled_labels(tok, g.ALL_ROLES, rng)
         d4 = tok[tok["role"].isin(g.DEMO_ROLES)].reset_index(drop=True)
         g.progress(f"{recipe}: activations for {len(input_df)} prompts, texts {g.texts_digest(input_df)[:12]}")
         digests[recipe] = g.texts_digest(input_df)
@@ -201,6 +206,19 @@ def main() -> None:
                 heldout[-1]["reproduces_run2"] = same
                 g.progress(f"run 2 reproduction: {heldout[-1]['acc']:.4f} vs {run2_gate['accuracy'][0]:.4f}"
                            f" -> {'same texts' if same else 'TEXTS OR FIT DIFFER FROM RUN 2'}")
+            if layer == args.e1_layer:
+                # E1 rule (#3): no-filler probe unless it fails the held-out check, then filler. Same check as the gate.
+                real = dict(zip(("acc", "ci_lo", "ci_hi"), g.boot_ci(pt, args.n_boot, rng)))
+                d4c = tok[tok["shuffled_role"].isin(g.DEMO_ROLES)].reset_index(drop=True)
+                _, pc = g.fit_and_score(hs[layer], d4c, g.DEMO_ROLES, d4c["fold"] != "test", d4c["fold"] == "test",
+                                        "shuffled_role", args.C)
+                ctrl = dict(zip(("acc", "ci_lo", "ci_hi"), g.boot_ci(pc, args.n_boot, rng)))
+                heldout[-1].update(ci=[real["ci_lo"], real["ci_hi"]], control=[ctrl["acc"], ctrl["ci_lo"], ctrl["ci_hi"]],
+                                   heldout_passed=g.gate_passes(real, ctrl))
+                e1_probes[recipe] = probe
+                with open(args.out / "probes_e1_layer.pkl", "wb") as f:
+                    pickle.dump({"probes": e1_probes, "layer": layer, "C": args.C, "roles": g.DEMO_ROLES,
+                                 "folds": folds, "texts_sha256": digests, "heldout": heldout}, f)
             for name, (vt, vh) in variants.items():
                 frames.append(g.zero_shot_probs_frame(vt, predict(probe, vh(j)), g.DEMO_ROLES)
                               .assign(recipe=recipe, layer=layer, variant=name))
