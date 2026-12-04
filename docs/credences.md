@@ -33,6 +33,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | Stage 0, paper recipe | The gate passes, both parts ([runbook](stage0-runbook.md#3-run-the-gate)) | | Failed: held-out passed, zero-shot CoTness 0.42 on 11 complete conversations (#2) |
 | Stage 0, paper recipe | Held-out 4-role accuracy at the dev-selected layer and λ, source-text split | ~85% | 0.906 (95% CI 0.884–0.926) at layer 16, λ = 100 |
 | Stage 0, paper recipe | Zero-shot mean CoTness on the model's own CoT | | 0.42 (95% CI 0.39–0.45); CoT tokens split between CoT (0.42) and assistant (0.42) |
+| Stage 0 diagnosis (#3, exploratory) | Zero-shot CoTness on run 2's conversations with no-filler probes, per-conversation mean, unpadded, layer 16 | ~0.6 (range 0.5–0.7) | |
 | E1 | After projection, a refitted linear probe beats the shuffled-label control on the conflict pairs | | |
 | E1 | After LEACE fit on neutral text, a refitted linear probe still beats the control | | |
 | E1 | A small MLP probe beats the control where the linear probe doesn't | | |
@@ -42,6 +43,8 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 **Stage 0, recorded 2026-11-27.** Reasoning: the paper's estimates. Its probes work, and it reports 85% CoTness; it gives no held-out accuracy, so 90% is a guess. Would change my plan: held-out accuracy below 0.80 means I distrust the probes and check the pipeline (token counts per role, padding positions, labelling) before Stage 1, even if the gate passed. If zero-shot passes the gate but its 95% interval sits wholly below 0.85, I record it as a weaker reproduction than the paper's and carry on to E1. A gate fail stops the stage, as the runbook says. (First phrased as "statistically different from these expectations"; sharpened the same day, before any run, because a narrow interval would almost always differ from a point guess.)
 
 **Stage 0, paper recipe, recorded 2026-12-02, before the run.** Reasoning: intuition that the paper's recipe (filler control, 1,024 tokens, dev-selected layer and λ) will improve on run 1's 0.776, but maybe not by much. Pass probability and CoTness not given.
+
+**Stage 0 diagnosis, recorded 2026-12-03, before the run.** Reasoning not stated. The agent's predictions were already posted in #3 before this forecast was given, so the two weren't independent. The paper's comparable large-sample figure is 0.68 (layer 16, per-conversation mean).
 
 At the end, score the prior and each forecast (a Brier score, the squared gap between probability and outcome, is enough), and write one line on what the misses have in common.
 
