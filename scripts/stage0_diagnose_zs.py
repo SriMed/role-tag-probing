@@ -1,4 +1,4 @@
-"""Exploratory Stage 0 diagnosis (issue #3): why does run 2's zero-shot CoTness (0.42) trail the paper's 0.68?
+"""Exploratory Stage 0 diagnosis: why does run 2's zero-shot CoTness (0.42) trail the paper's 0.68?
 
 Everything here was chosen after seeing run 2, so all of it is exploratory. Each comparison varies one factor
 and keeps run 2's 11 saved conversations fixed (no regeneration):
@@ -18,10 +18,10 @@ Inputs from run 2 (`--run2`): zero_shot_conversations.json, zero_shot.pt, probes
 gate.json (its frozen probe's held-out score shows whether this run rebuilt the same texts).
 Outputs (`--out`): diagnose_zs.json (summary tables), zero_shot_probs_all.csv.gz (every token x recipe x
 layer x variant) and probes_e1_layer.pkl (both recipes' probes at --e1-layer, with held-out CI and shuffled
-control, for E1's probe rule in #3).
+control, for the E1 probe rule in ADR 0002).
 
 Usage, on the GPU pod from the repo root:
-    $PY scripts/stage0_diagnose_zs.py --upstream /root/upstream --run2 outputs/stage0-run2 --out outputs/diag
+    $PY scripts/stage0_diagnose_zs.py --upstream /root/upstream --run2 outputs/stage0-run2/stage0 --out outputs/stage0-diag
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--out", type=Path, default=Path("outputs/stage0-diag"))
     p.add_argument("--cache-dir", default="/root/hf")
     p.add_argument("--layers", default="8,12,16,20")
-    p.add_argument("--e1-layer", type=int, default=16, help="Layer of the probes E1 may use (rule fixed in #3)")
+    p.add_argument("--e1-layer", type=int, default=16, help="Layer of the probes E1 may use (ADR 0002)")
     p.add_argument("--n-boot", type=int, default=1000)
     p.add_argument("--C", type=float, default=0.01, help="Run 2's frozen C (lambda 100); the dev grid was flat")
     p.add_argument("--n-samples", type=int, default=250)
@@ -207,7 +207,7 @@ def main() -> None:
                 g.progress(f"run 2 reproduction: {heldout[-1]['acc']:.4f} vs {run2_gate['accuracy'][0]:.4f}"
                            f" -> {'same texts' if same else 'TEXTS OR FIT DIFFER FROM RUN 2'}")
             if layer == args.e1_layer:
-                # E1 rule (#3): no-filler probe unless it fails the held-out check, then filler. Same check as the gate.
+                # E1 rule (ADR 0002): no-filler probe unless it fails the held-out check, then filler. Same check as the gate.
                 real = dict(zip(("acc", "ci_lo", "ci_hi"), g.boot_ci(pt, args.n_boot, rng)))
                 d4c = tok[tok["shuffled_role"].isin(g.DEMO_ROLES)].reset_index(drop=True)
                 _, pc = g.fit_and_score(hs[layer], d4c, g.DEMO_ROLES, d4c["fold"] != "test", d4c["fold"] == "test",

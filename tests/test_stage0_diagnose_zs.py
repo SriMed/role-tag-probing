@@ -1,4 +1,4 @@
-"""Fixture tests for scripts/stage0_diagnose_zs.py (issue #3). No GPU needed."""
+"""Fixture tests for scripts/stage0_diagnose_zs.py. No GPU needed."""
 
 import importlib.util
 import sys

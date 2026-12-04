@@ -240,7 +240,7 @@ def test_build_input_df_refuses_too_few_full_length_texts():
         gate.build_input_df(content, filler, _WordTokenizer(), 4, (2, 2), np.random.default_rng(0), n_keep=2)
 
 
-# ---------------------------------------------------------------- run 2 follow-ups (issue #2)
+# ---------------------------------------------------------------- run 2 follow-ups
 
 def test_build_input_df_without_filler_wraps_bare_tags_on_the_same_texts():
     # Authors' gpt-oss config (nested_reasoning: false): every role is the bare tag, no filler anywhere.

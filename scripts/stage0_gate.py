@@ -405,7 +405,7 @@ def render_conversation(tokenizer, conv: dict) -> str:
 def text_activations(model, tokenizer, texts: list[str], layers: list[int]):
     """Labelled content tokens and their activations, each text run alone and padded only to its own length.
 
-    Run 2 padded every conversation to 8,192 tokens (content at positions 5,000-8,190); see issue #2.
+    Run 2 padded every conversation to 8,192 tokens (content at positions 5,000-8,190); padding changed CoTness by 0.01 at most.
     """
     import torch
     from torch.utils.data import DataLoader
