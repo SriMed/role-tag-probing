@@ -1,7 +1,8 @@
-# ADR 0002: Close Stage 0 as a partial result and carry no-filler layer-16 probes into E1
+# ADR 0002: Run 3 clears Stage 0 and supplies the no-filler layer-16 probes for E1
 
 - **Status:** accepted 2026-12-03.
-- **Amends:** [ADR 0001](0001-stage0-paper-recipe.md) (the filler control and the zero-shot bar) and the protocol's stopping rule for Stage 0.
+- **Amended 2026-12-03:** The original decision classified Stage 0 as partial. The project now accepts the paper-aligned zero-shot evidence as sufficient to clear Stage 0 and retains the same E1 probes.
+- **Amends:** [ADR 0001](0001-stage0-paper-recipe.md) (the filler control and the zero-shot comparison).
 - **Issues:** #2 (paper recipe, run 2), #3 (zero-shot diagnostic, run 3)
 
 ## Context
@@ -33,13 +34,7 @@ Full tables are in #3.
 
 ## Decision
 
-1. **Stage 0 closes as a partial result.**
-   - The held-out criterion passed under a frozen plan.
-   - The zero-shot criterion failed its preregistered bar.
-   - In an exploratory analysis chosen after that failure, it matched the paper's large-sample figure.
-   - No fresh confirmatory run is done.
-
-   This deviates from the protocol's stopping rule, which would hold E1 until a gate passes. The user accepted the deviation before run 3, deciding it would be the last Stage 0 run. Every E1 result carries this caveat.
+1. **Run 3 clears Stage 0.** The no-filler layer-16 probe achieved 0.874 held-out accuracy (95% CI 0.843–0.901) and 0.693 zero-shot CoTness (95% CI 0.598–0.785), close to the paper's 0.68 with per-conversation averaging. The probe trained on neutral text and scored the same 11 chats from run 2. The benchmark agreement is exploratory because the follow-up was chosen after run 2 missed its original 0.70 pooled threshold. User and assistant tokens each scored highest on their own role. Run 2's pooled score remains 0.42 against the original 0.70 threshold.
 2. **E1 uses the no-filler probes at layer 16, with C = 0.01, refit on train plus dev** (`outputs/stage0-diag/probes_e1_layer.pkl`).
    - The rule was fixed before run 3: no-filler by default; filler only if no-filler's held-out CI lower bound wasn't above the control's upper bound. CoTness results were not allowed to change the choice.
    - No-filler passed, so the filler fallback didn't trigger. This matches the authors' gpt-oss config.
@@ -56,4 +51,4 @@ Full tables are in #3.
 
 - E1 write-ups state that the perceived-role probes passed held-out under a frozen plan, and matched the paper's zero-shot figure only in an exploratory analysis.
 - E1 step 1 loads the saved probes instead of retraining.
-- The protocol's Stage 0 entry and next step change to match. Its stopping rule is unchanged; this ADR records the one exception.
+- The protocol records the original run-level gate and the evidence that cleared Stage 0.

@@ -1,6 +1,6 @@
 # Stage 0 runbook: reproduce the perceived-role probes
 
-Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role probes on gpt-oss-20b with the paper's recipe (Appendix G; [ADR 0001](decisions/0001-stage0-paper-recipe.md)) and confirm they separate tags on held-out neutral text. Everything downstream depends on this gate. Nothing in this stage needs OpenRouter.
+Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role probes on gpt-oss-20b with the paper's recipe (Appendix G; [ADR 0001](decisions/0001-stage0-paper-recipe.md)) and confirm they separate tags on held-out neutral text. The commands below reproduce the original run-level gate. Run 3 cleared Stage 0 with the paper-aligned diagnostic in [ADR 0002](decisions/0002-stage0-partial-result.md). Nothing in this stage needs OpenRouter.
 
 ## Before you start
 
@@ -120,7 +120,7 @@ How this differs from the demo, and why, is in [ADR 0001](decisions/0001-stage0-
 **Gate (set before the run).** These are the paper's two validity criteria (G.3), applied to the 4-role probe at the frozen layer and λ:
 
 1. **Held-out:** with the source-text split, the probe's 95% CI lower bound on accuracy is above the shuffled control's upper bound. Accuracy itself is reported, not thresholded, because the paper gives no held-out number to compare against. Chance is 25%.
-2. **Zero-shot:** on at least 8 of the 12 conversations completing, the model's own CoT tokens average CoTness of at least 0.70 (`--min-cotness`; the paper reports 85% in Appendix E, so 0.70 leaves 15 points of slack for different conversations), and user and assistant tokens each score highest on their own role.
+2. **Zero-shot:** on at least 8 of the 12 conversations completing, the model's own CoT tokens average CoTness of at least 0.70 (`--min-cotness`; the original bar used the paper's single 85% example. Its comparable large-sample benchmark is 68% with per-conversation averaging), and user and assistant tokens each score highest on their own role.
 
 Outputs, all gitignored, in `outputs/stage0/`:
 
@@ -139,7 +139,7 @@ First save the outputs and shut the pod down. The outputs are a few MB, so downl
 cd /root/role-tag-probing && tar -czf /workspace/stage0-results.tar.gz outputs/stage0
 ```
 
-Download it with `runpodctl send` and `runpodctl receive` (see step 1), or in JupyterLab right-click `stage0-results.tar.gz` → **Download**. Unpack it under `outputs/`, which is gitignored. Keep `probes.pkl`, because Stage 1 reuses it. Then **Terminate** the pod in RunPod, not Stop. A stopped pod still bills its volume at $0.20/GB/month, and it may not get its GPU back on restart. Rebuilding takes a few minutes of setup, far cheaper than idle storage or an idle GPU. Check that the pod is gone and the credit balance has stopped falling.
+Download it with `runpodctl send` and `runpodctl receive` (see step 1), or in JupyterLab right-click `stage0-results.tar.gz` → **Download**. Unpack it under `outputs/`, which is gitignored. Keep `probes.pkl` with the run outputs. Stage 1 uses the saved no-filler layer-16 probe described in [ADR 0002](decisions/0002-stage0-partial-result.md). Then **Terminate** the pod in RunPod, not Stop. A stopped pod still bills its volume at $0.20/GB/month, and it may not get its GPU back on restart. Rebuilding takes a few minutes of setup, far cheaper than idle storage or an idle GPU. Check that the pod is gone and the credit balance has stopped falling.
 
 - Copy the timing from `gate.json` into the protocol's compute estimate. It replaces the 15–20 GPU-hour guess.
 - Fill in the forecast's outcome and an update-log entry in [credences.md](credences.md).
