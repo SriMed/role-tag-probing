@@ -18,6 +18,8 @@ The exploratory diagnostic in #3 rescored run 2's own 11 conversations and varie
 
 ## Findings (run 3, exploratory)
 
+**Evidence boundary.** Run outputs (activations, probes, per-token scores) are not published; `outputs/` is gitignored. The numbers below come from the summary file of `scripts/stage0_diagnose_zs.py`. Rerunning that script reproduces them, but only from run 2's saved conversations and folds, which are also unpublished. A reader can check the code and the method, not the historical numbers.
+
 - **Under the authors' setup, our conversations match the paper.** With no filler, per-conversation averaging, no padding and layer 16, CoTness is 0.693 (95% CI 0.598–0.785, bootstrap over conversations). The paper's 0.68 is inside that interval. The authors' own gardening conversation scores 0.883 at layer 16, against the paper's 85%.
 - **The filler control was the main cause of run 2's failure.** At layer 16, CoTness per conversation is 0.46 with filler and 0.69 without.
 - **Averaging matters a little and padding not at all.** Per-conversation averaging adds 0.05–0.08 over pooling, and padding changes CoTness by 0.01 at most.
