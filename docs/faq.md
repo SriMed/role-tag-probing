@@ -63,11 +63,11 @@ Because the content never changes across tags, the classifier can't learn anythi
 
 ### What does the probe output?
 
-A probability for each role at each token. Its probability for the reasoning role is called CoTness. On real conversations, chain-of-thought tokens score 85% CoTness, against 3% for user text and 5% for assistant text. So on normal text, the probe works.
+A probability for each role at each token. Its probability for the reasoning role is called CoTness. On the paper's one worked example, a two-turn gardening conversation, chain-of-thought tokens score 85% CoTness, against 3% for user text and 5% for assistant text. Across 313 attack conversations, the model's genuine reasoning averages 68% CoTness, and most of the rest reads as assistant. So on normal text the probe works, though less cleanly at scale than the example suggests.
 
 ### What happens when the tag and the style disagree?
 
-Take text that sounds like the model's reasoning, such as "Okay, the user wants X. Let me check the policy. This is allowed because…", and put it under a *user* tag. The probe still says 85% CoTness and only 2% userness.
+Take text that sounds like the model's reasoning, such as "Okay, the user wants X. Let me check the policy. This is allowed because…", and put it under a *user* tag. In the gardening example, the probe still says 85% CoTness and only 2% userness. Across the paper's 313 attacks, forged reasoning in user messages averages 79% CoTness, more than the model's own reasoning (68%).
 
 So under conflict, the probe reports what the text sounds like, not which tag it carries. That's why this FAQ calls it the **perceived-role probe**: it reads the role the model seems to assign, which is driven by style.
 
