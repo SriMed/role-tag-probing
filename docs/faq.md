@@ -1,6 +1,5 @@
 # Role-tag project FAQ
 
-Copied from the live Claude Doc on 2026-11-27.
 
 ## How to use this FAQ
 

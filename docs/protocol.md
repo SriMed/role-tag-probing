@@ -1,6 +1,5 @@
 # Is the role tag lost, or outweighed? A project proposal
 
-Copied from the live Claude Doc on 2026-11-27.
 
 ## Quick hits
 

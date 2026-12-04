@@ -24,5 +24,3 @@ An interpretability study of prompt injection on gpt-oss-20b, advised by Julián
 - [Credences](docs/credences.md): forecasts made before each run, next to the outcomes.
 
 **Status (2026-12-03).** The project is in Stage 0, reproducing the paper's probes. The next step is a cheap diagnostic of the zero-shot gap, followed by a confirmatory rerun. To run Stage 0, follow the [runbook](docs/stage0-runbook.md).
-
-The protocol and FAQ are copies of live docs, which may be newer: [protocol](https://claude.ai/artifact/62FmbmGSGc5YkVBfSjYunt), [FAQ](https://claude.ai/artifact/Y8NsRGdCBttRkV35TLYJi5).
