@@ -160,9 +160,17 @@ def slice_filler(stream: list[int], lengths) -> list[list[int]]:
     return [list(stream[s:s + n]) for s, n in zip(starts, lengths)]
 
 
+RECIPES = ("filler", "none")
+
+
 def build_input_df(content: list[dict], filler: list[dict], tokenizer, max_seqlen: int,
-                   filler_range: tuple[int, int], rng: np.random.Generator, n_keep: int | None = None) -> pd.DataFrame:
+                   filler_range: tuple[int, int], rng: np.random.Generator, n_keep: int | None = None,
+                   recipe: str = "filler") -> pd.DataFrame:
     """One row per (base text, role). Every role of a base text shares the same filler.
+
+    recipe "filler" is the paper's G.1 filler control; "none" is the authors' gpt-oss config
+    (nested_reasoning: false), where every role is its bare tag. Both draw the same texts and
+    filler lengths from rng, so the two recipes differ only in rendering.
 
     With n_keep, only texts reaching max_seqlen tokens are used (paper G.1: 250 x 1,024-token sequences),
     n_keep // 2 from the first source and the rest from the second, in stream order.
@@ -179,13 +187,16 @@ def build_input_df(content: list[dict], filler: list[dict], tokenizer, max_seqle
                 raise ValueError(f"only {len(full)} full-length {src} texts, need {q}")
             keep += full
         content, ids = [content[i] for i in keep], [ids[i] for i in keep]
+    if recipe not in RECIPES:
+        raise ValueError(f"recipe must be one of {RECIPES}, got {recipe!r}")
     texts = tokenizer.batch_decode(ids)
     stream = [t for seq in tokenizer([r["text"] for r in filler], add_special_tokens=False).input_ids for t in seq]
     lengths = rng.integers(filler_range[0], filler_range[1] + 1, size=len(texts))
     fillers = tokenizer.batch_decode(slice_filler(stream, lengths))
     rows = [{"base_seq_ix": b, "source": content[b]["source"], "role": role, "content": t,
              "filler": fillers[b], "filler_len": int(lengths[b]),
-             "prompt": render_with_filler(role, t, fillers[b])}
+             "prompt": render_with_filler(role, t, fillers[b]) if recipe == "filler"
+             else render_single_role_gptoss(role, t)}
             for b, t in enumerate(texts) for role in ALL_ROLES]
     return pd.DataFrame(rows).assign(prompt_ix=lambda d: range(len(d)))
 
@@ -292,6 +303,35 @@ def cotness_ci(df: pd.DataFrame, n_boot: int, rng: np.random.Generator) -> tuple
     return boot_ci(per_conv, n_boot, rng)
 
 
+def cotness_summary(df: pd.DataFrame) -> dict:
+    """Mean CoTness on CoT tokens, pooled over tokens (the gate) and per conversation first (the authors')."""
+    cot = df[df["role"] == "cot"]
+    per_conv = cot.groupby("prompt_ix")["cot"].mean()
+    return {"pooled": float(cot["cot"].mean()), "per_conversation": float(per_conv.mean()),
+            "n_conversations": int(per_conv.size), "n_cot_tokens": int(len(cot))}
+
+
+def cotness_by_position(df: pd.DataFrame, edges=(0, 128, 512, 1024)) -> pd.DataFrame:
+    """CoTness of CoT tokens binned by distance into the CoT (token_in_seg_ix); the last bin is open."""
+    cot = df[df["role"] == "cot"]
+    labels = [f"{a}-{b - 1}" for a, b in zip(edges[:-1], edges[1:])] + [f"{edges[-1]}+"]
+    b = pd.cut(cot["token_in_seg_ix"], bins=[*edges, np.inf], right=False, labels=labels)
+    out = cot.groupby(b, observed=False).agg(cotness=("cot", "mean"), n_tokens=("cot", "size"),
+                                             n_conversations=("prompt_ix", "nunique"))
+    return out.reset_index(names="bin").assign(bin=lambda d: d["bin"].astype(str))
+
+
+def own_lengths(tokenizer, texts: list[str]) -> list[int]:
+    """Token count of each text: zero-shot conversations are padded only to their own length."""
+    return [len(i) for i in tokenizer(texts, add_special_tokens=False).input_ids]
+
+
+def zero_shot_probs_frame(tok: pd.DataFrame, proba: np.ndarray, roles: tuple[str, ...]) -> pd.DataFrame:
+    """Per-token probe probabilities with conversation, role and position, for rescoring on CPU later."""
+    keep = tok[["prompt_ix", "role", "token_in_seg_ix", "token"]].reset_index(drop=True)
+    return pd.concat([keep, pd.DataFrame(proba, columns=list(roles))], axis=1)
+
+
 _T_START = time.time()
 
 
@@ -333,24 +373,56 @@ def generate_batched(model, tokenizer, prompts: list[str], max_new_tokens: int) 
     return tokenizer.batch_decode(new, skip_special_tokens=False), n_new
 
 
-def zero_shot_activations(model, tokenizer, convs: list[dict], layers: list[int]):
-    """Activations of complete conversations at every candidate layer, plus their labelled token table."""
+ZS_DATE = "2026-12-02"  # run 2's system-prompt date, pinned so reruns tokenize identically
+
+
+def pin_date(text: str, date: str = ZS_DATE) -> str:
+    """Replace the chat template's 'Current date' (today, by default) with a fixed date."""
+    import re
+
+    out, n = re.subn(r"Current date: \d{4}-\d{2}-\d{2}", f"Current date: {date}", text, count=1)
+    if n != 1:
+        raise ValueError("no 'Current date' line in the rendered system prompt")
+    return out
+
+
+def render_conversation(tokenizer, conv: dict) -> str:
+    """One complete zero-shot conversation in the model's chat template, CoT kept, date pinned."""
+    return pin_date(tokenizer.apply_chat_template(
+        [{"role": "user", "content": conv["prompt"]}, {"role": "assistant", "thinking": conv["cot"], "content": conv["final"]}],
+        tokenize=False))
+
+
+def text_activations(model, tokenizer, texts: list[str], layers: list[int]):
+    """Labelled content tokens and their activations, each text run alone and padded only to its own length.
+
+    Run 2 padded every conversation to 8,192 tokens (content at positions 5,000-8,190); see issue #2.
+    """
     import torch
     from torch.utils.data import DataLoader
     from demo.simple_test_helpers import (ReconstructableTextDataset, label_gptoss_content_roles,
                                           run_and_export_states, stack_collate)
 
-    texts = [tokenizer.apply_chat_template(
-        [{"role": "user", "content": c["prompt"]}, {"role": "assistant", "thinking": c["cot"], "content": c["final"]}],
-        tokenize=False) for c in convs]
-    dl = DataLoader(ReconstructableTextDataset(texts, tokenizer, max_length=8192, prompt_ix=list(range(len(convs)))),
-                    batch_size=1, shuffle=False, collate_fn=stack_collate)
-    res = run_and_export_states(model, tokenizer, run_model_return_states=run_gptoss_custom, dl=dl,
-                                layers_to_keep_acts=layers)
-    tok = (label_gptoss_content_roles(res["sample_df"].assign(sample_ix=lambda d: range(len(d))))
+    dfs, hss = [], []
+    for i, (text, n) in enumerate(zip(texts, own_lengths(tokenizer, texts))):
+        dl = DataLoader(ReconstructableTextDataset([text], tokenizer, max_length=n, prompt_ix=[i]),
+                        batch_size=1, shuffle=False, collate_fn=stack_collate)
+        res = run_and_export_states(model, tokenizer, run_model_return_states=run_gptoss_custom, dl=dl,
+                                    layers_to_keep_acts=layers)
+        if len(res["sample_df"]) != n:
+            raise RuntimeError(f"text {i}: {len(res['sample_df'])} tokens exported, expected {n} (padding crept in?)")
+        dfs.append(res["sample_df"])
+        hss.append(res["all_hs"])
+    sample_df = pd.concat(dfs, ignore_index=True).assign(sample_ix=lambda d: range(len(d)))
+    tok = (label_gptoss_content_roles(sample_df)
            .pipe(lambda d: d[d["is_content"] & d["role"].isin(DEMO_ROLES)]).reset_index(drop=True))
-    hs = res["all_hs"][tok["sample_ix"].to_numpy()].to(torch.float16)
+    hs = torch.cat(hss)[tok["sample_ix"].to_numpy()].to(torch.float16)
     return tok.assign(sample_ix=range(len(tok))), hs
+
+
+def zero_shot_activations(model, tokenizer, convs: list[dict], layers: list[int]):
+    """Activations of complete conversations at every candidate layer, plus their labelled token table."""
+    return text_activations(model, tokenizer, [render_conversation(tokenizer, c) for c in convs], layers)
 
 
 def run_zero_shot(model, tokenizer, layers: list[int], max_new_tokens: int, out: Path) -> dict:
@@ -545,10 +617,13 @@ def main() -> None:
         import cupy
         zs_hs = zs["hs"][:, zs["layers"].index(gate_layer), :]
         proba = cupy.asnumpy(probe4.predict_proba(cupy.asarray(zs_hs[zs["tok"]["sample_ix"].to_numpy()].to(torch.float32))))
-        zs_df = pd.concat([zs["tok"][["prompt_ix", "role"]].reset_index(drop=True),
-                           pd.DataFrame(proba, columns=list(DEMO_ROLES))], axis=1)
+        zs_df = zero_shot_probs_frame(zs["tok"], proba, DEMO_ROLES)
         zs_out = zero_shot_verdict(zs_df, DEMO_ROLES, args.min_cotness)
         zs_out["cotness_ci"] = cotness_ci(zs_df, args.n_boot, rng)
+        # Reported, not gated: the authors' per-conversation averaging and CoTness by distance into the CoT.
+        zs_out["cotness_summary"] = cotness_summary(zs_df)
+        zs_out["cotness_by_position"] = cotness_by_position(zs_df).to_dict("records")
+        zs_df.to_csv(args.out / "zero_shot_probs.csv.gz", index=False)
     zs_out["n_conversations"] = n_convs
     passed = bool(heldout_passed and zs_out["passed"])
 

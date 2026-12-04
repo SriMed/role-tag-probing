@@ -36,6 +36,7 @@ def main() -> None:
     p.add_argument("--min-content-chars", type=int, default=5000)
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--seed", type=int, default=123)
+    p.add_argument("--recipe", choices=g.RECIPES, default="filler")
     a = p.parse_args()
     sys.path.insert(0, str(a.upstream.resolve()))
     from transformers import AutoTokenizer
@@ -46,7 +47,7 @@ def main() -> None:
                                         padding_side="left")
     content, filler = g.load_raw_texts(2 * a.n_samples, 2 * a.n_samples, a.seed, a.min_content_chars)
     df = g.build_input_df(content, filler, tok, a.max_seqlen, (32, 256), np.random.default_rng(a.seed),
-                          n_keep=a.n_samples)
+                          n_keep=a.n_samples, recipe=a.recipe)
     lens = np.array([len(x) for x in tok(df["prompt"].tolist(), add_special_tokens=False).input_ids])
 
     # Labeller on a sample: each prompt keeps exactly its own role's content tokens.

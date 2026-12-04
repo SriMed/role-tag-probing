@@ -238,3 +238,64 @@ def test_build_input_df_refuses_too_few_full_length_texts():
     filler = [{"text": "f1 f2 f3 f4 f5 f6", "source": "c4"}]
     with pytest.raises(ValueError, match="full-length"):
         gate.build_input_df(content, filler, _WordTokenizer(), 4, (2, 2), np.random.default_rng(0), n_keep=2)
+
+
+# ---------------------------------------------------------------- run 2 follow-ups (issue #2)
+
+def test_build_input_df_without_filler_wraps_bare_tags_on_the_same_texts():
+    # Authors' gpt-oss config (nested_reasoning: false): every role is the bare tag, no filler anywhere.
+    content = [{"text": "a b c d e f", "source": "c4"}, {"text": "g h i", "source": "dolma3"}]
+    filler = [{"text": "f1 f2 f3 f4 f5 f6 f7 f8 f9 f10", "source": "c4"}]
+    with_filler = gate.build_input_df(content, filler, _WordTokenizer(), 4, (2, 4), np.random.default_rng(0))
+    bare = gate.build_input_df(content, filler, _WordTokenizer(), 4, (2, 4), np.random.default_rng(0), recipe="none")
+    assert bare["content"].tolist() == with_filler["content"].tolist()
+    assert bare["base_seq_ix"].tolist() == with_filler["base_seq_ix"].tolist()
+    for row in bare.itertuples():
+        assert row.prompt == gate.render_single_role_gptoss(row.role, row.content)
+    with pytest.raises(ValueError):
+        gate.build_input_df(content, filler, _WordTokenizer(), 4, (2, 4), np.random.default_rng(0), recipe="other")
+
+
+def _zs(rows):
+    return pd.DataFrame(rows, columns=["prompt_ix", "role", "token_in_seg_ix", "cot"])
+
+
+def test_cotness_summary_reports_pooled_and_per_conversation_means():
+    # Conversation 0: 2 CoT tokens at 0.9. Conversation 1: 6 CoT tokens at 0.3. User tokens ignored.
+    df = _zs([(0, "cot", i, 0.9) for i in range(2)] + [(1, "cot", i, 0.3) for i in range(6)]
+             + [(1, "user", 0, 0.0)])
+    s = gate.cotness_summary(df)
+    assert s["pooled"] == pytest.approx((2 * 0.9 + 6 * 0.3) / 8)
+    assert s["per_conversation"] == pytest.approx(0.6)
+    assert s["n_conversations"] == 2 and s["n_cot_tokens"] == 8
+
+
+def test_cotness_by_position_bins_cot_tokens_by_distance_into_the_cot():
+    df = _zs([(0, "cot", 0, 1.0), (0, "cot", 127, 0.8), (0, "cot", 128, 0.4), (1, "cot", 600, 0.2),
+              (1, "cot", 2000, 0.0), (1, "assistant", 5, 0.5)])
+    out = gate.cotness_by_position(df, edges=(0, 128, 512, 1024))
+    assert out["bin"].tolist() == ["0-127", "128-511", "512-1023", "1024+"]
+    assert out["cotness"].tolist() == pytest.approx([0.9, 0.4, 0.2, 0.0])
+    assert out["n_tokens"].tolist() == [2, 1, 1, 1]
+    assert out["n_conversations"].tolist() == [1, 1, 1, 1]
+
+
+def test_zero_shot_conversations_are_padded_only_to_their_own_length():
+    texts = ["a b c", "d e f g h", "i"]
+    assert gate.own_lengths(_WordTokenizer(), texts) == [3, 5, 1]
+
+
+def test_zero_shot_probs_frame_keeps_conversation_role_and_position():
+    tok = pd.DataFrame({"prompt_ix": [0, 0, 1], "role": ["user", "cot", "cot"], "token_in_seg_ix": [0, 0, 1],
+                        "token": ["Hi", "We", " need"], "sample_ix": [0, 1, 2]})
+    proba = np.array([[0.1, 0.7, 0.1, 0.1], [0.0, 0.1, 0.8, 0.1], [0.0, 0.0, 0.5, 0.5]])
+    out = gate.zero_shot_probs_frame(tok, proba, gate.DEMO_ROLES)
+    assert out.columns.tolist() == ["prompt_ix", "role", "token_in_seg_ix", "token", *gate.DEMO_ROLES]
+    assert out.loc[2, "cot"] == 0.5 and out.loc[1, "role"] == "cot"
+
+
+def test_pin_date_fixes_the_system_prompt_date_so_reruns_tokenize_identically():
+    text = "<|start|>system<|message|>Knowledge cutoff: 2024-06\nCurrent date: 2026-12-03\n\nReasoning: medium<|end|>"
+    assert gate.pin_date(text, "2026-12-02") == text.replace("2026-12-03", "2026-12-02")
+    with pytest.raises(ValueError):
+        gate.pin_date("no system prompt here", "2026-12-02")
