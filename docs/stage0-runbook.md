@@ -10,11 +10,12 @@ Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role 
 
 **Pre-rental review (standard before every GPU rental).** Do this with the agent before renting, and post the result in the stage's issue:
 
-1. **Tests pass:** `python -m pytest tests`.
-2. **CPU dry run of everything that doesn't need the GPU:** `scripts/stage0_dryrun.py` (setup in its header). It streams the real corpora, builds every prompt with the real tokenizer, checks the labeller on a sample, and prints the token counts that set RAM, GPU memory and run time. Run 1's two on-pod failures (a scikit-learn incompatibility and the missing `zstandard`) were exactly this kind of failure.
-3. **Walk each GPU step and ask what fails, what it costs, and how the run limits the damage.** The table below is the Stage 0 answer.
-4. **Parallelize:** anything that doesn't need another step's result runs at the same time.
-5. **Size the pod from the dry run's numbers:** pick the card, RAM and disk, state the hourly price and expected total, then record the forecasts.
+1. **Every paper-derived value is checked:** each number or method the run takes from the paper has a row in `references/notes.md` (local, gitignored) marked "matches" or "deviates" with an ADR or issue link. Any "unchecked" row blocks the rental. Runs 1 and 2 each lost a rental to a value that was checkable on CPU: the demo's simplifications, then a single-example bar and a filler control the authors don't use for gpt-oss.
+2. **Tests pass:** `python -m pytest tests`.
+3. **CPU dry run of everything that doesn't need the GPU:** `scripts/stage0_dryrun.py` (setup in its header). It streams the real corpora, builds every prompt with the real tokenizer, checks the labeller on a sample, and prints the token counts that set RAM, GPU memory and run time. Run 1's two on-pod failures (a scikit-learn incompatibility and the missing `zstandard`) were exactly this kind of failure.
+4. **Walk each GPU step and ask what fails, what it costs, and how the run limits the damage.** The table below is the Stage 0 answer.
+5. **Parallelize:** anything that doesn't need another step's result runs at the same time.
+6. **Size the pod from the dry run's numbers:** pick the card, RAM and disk, state the hourly price and expected total, then record the forecasts.
 
 | Step | Failure | Containment |
 |---|---|---|
