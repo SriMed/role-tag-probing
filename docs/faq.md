@@ -348,7 +348,7 @@ Failing early is cheap: if capped forgeries stop working, the pilot shows it for
 
 ### What's the very first thing to do?
 
-Stage 0 is the first substantial stage: open the repo's demo notebook and run it end to end on gpt-oss-20b. Two cheap checks come before or alongside it, the cost pilot and the literature search (see What should I test first?). Everything downstream depends on the perceived-role probe reproducing. Alongside it, read [How to train your probe](https://mneuronico.com/probing-guide/), an interactive probing guide. It builds a valence probe on Llama 3.2 3B and covers controls, choosing a layer on held-out data, why the direction that reads best isn't the one that steers best, and why reading a direction doesn't show the model uses it.
+Stage 0 is the first substantial stage: retrain the perceived-role probes on gpt-oss-20b with the paper's recipe, following the [Stage 0 runbook](stage0-runbook.md), and check them on held-out text and on the model's own conversations. The repo's demo notebook is a simplified version, and a first run with it fell short (see [ADR 0001](decisions/0001-stage0-paper-recipe.md)). Two cheap checks come before or alongside it, the cost pilot and the literature search (see What should I test first?). Everything downstream depends on the perceived-role probe reproducing. Alongside it, read [How to train your probe](https://mneuronico.com/probing-guide/), an interactive probing guide. It builds a valence probe on Llama 3.2 3B and covers controls, choosing a layer on held-out data, why the direction that reads best isn't the one that steers best, and why reading a direction doesn't show the model uses it.
 
 ### What hardware do I need?
 

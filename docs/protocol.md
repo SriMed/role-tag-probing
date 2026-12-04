@@ -188,7 +188,7 @@ My estimates total about 37–50 hours against the sprint's 30 hours. E1 is the 
 
 **Minimum deliverable.** Whatever E1 shows, the write-up reports whether the perceived-role probes reproduce, how much tag information survives each erasure under matched conflicts, and which conclusions those measurements do and don't support.
 
-**Next step.** Stage 0: implement the paper's recipe in the gate script, writing tests first for the filler construction and the three-way split, then run it on one rented GPU.
+**Next step.** Stage 0: run the exploratory zero-shot diagnostic (`scripts/stage0_diagnose_zs.py`). It tests padding, averaging, position in the reasoning, the filler control and the layer. Then fix the recipe and bar, and run a fresh confirmatory gate.
 
 ## Risks and open questions
 
