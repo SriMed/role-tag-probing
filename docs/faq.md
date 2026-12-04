@@ -1,6 +1,5 @@
 # Role-tag project FAQ
 
-
 ## How to use this FAQ
 
 Read it top to bottom once (about 15 minutes), then use it to look things up. Each section answers the questions in the order you'd need them to explain the project to someone else: what the question is, what the paper found, the vocabulary, the hypotheses, the experiments, what could go wrong, the practical steps, and how to read the results.

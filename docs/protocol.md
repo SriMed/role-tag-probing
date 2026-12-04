@@ -1,6 +1,5 @@
 # Is the role tag lost, or outweighed? A project proposal
 
-
 ## Quick hits
 
 - **Question.** When a role tag and the style of the text disagree, does the model still carry the tag internally, and can that signal sway its compliance decision?
