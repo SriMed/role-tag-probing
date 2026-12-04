@@ -299,3 +299,10 @@ def test_pin_date_fixes_the_system_prompt_date_so_reruns_tokenize_identically():
     assert gate.pin_date(text, "2026-12-02") == text.replace("2026-12-03", "2026-12-02")
     with pytest.raises(ValueError):
         gate.pin_date("no system prompt here", "2026-12-02")
+
+
+def test_texts_digest_identifies_the_exact_base_texts_in_order():
+    df = pd.DataFrame({"base_seq_ix": [0, 0, 1, 1], "content": ["a", "a", "b", "b"]})
+    same = gate.texts_digest(df)
+    assert same == gate.texts_digest(df.copy()) and len(same) == 64
+    assert gate.texts_digest(df.assign(content=["a", "a", "c", "c"])) != same

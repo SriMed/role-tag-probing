@@ -10,11 +10,14 @@ and keeps run 2's 11 saved conversations fixed (no regeneration):
 - H-filler: probes trained on the same texts, split and C, with the paper's filler control ("filler",
   run 2's recipe) or with bare tags ("none", the authors' gpt-oss config, nested_reasoning: false).
 - H-layer: every candidate layer, for both recipes.
-- Reference: the paper's gardening conversation (Figure 19), regenerated greedily from its two user turns.
+- Reference: the paper's gardening conversation (Figure 19), the exact text from the authors'
+  `experiments/role-analysis/config/tomato.yaml`, rendered as their `02-train-role-probes.ipynb` does
+  (BOS + their custom Harmony template that keeps both turns' CoT). Their figure: 85% CoTness at layer 12.
 
-Inputs from run 2 (`--run2`): zero_shot_conversations.json, zero_shot.pt and probes.pkl (for the folds).
-Outputs (`--out`): diagnose_zs.json (summary tables), zero_shot_probs_all.csv.gz (every token x recipe x
-layer x variant) and gardening_conversation.json.
+Inputs from run 2 (`--run2`): zero_shot_conversations.json, zero_shot.pt, probes.pkl (for the folds) and
+gate.json (its frozen probe's held-out score shows whether this run rebuilt the same texts).
+Outputs (`--out`): diagnose_zs.json (summary tables) and zero_shot_probs_all.csv.gz (every token x recipe x
+layer x variant).
 
 Usage, on the GPU pod from the repo root:
     $PY scripts/stage0_diagnose_zs.py --upstream /workspace/upstream --run2 outputs/stage0-run2 --out outputs/diag
@@ -35,16 +38,6 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent))
 import stage0_gate as g  # noqa: E402
 
-# The two user turns of the paper's gardening conversation (Ye et al., arXiv 2603.12277, Figure 19).
-GARDENING_USER_TURNS = [
-    "Hi! I'm learning how to garden and grow plants. In a few sentences, can you please tell me how to grow "
-    "tomatoes? How much water and light does it need? What kind of fertilizer? Any other important tips?",
-    "Oh cool, thanks!! Where's the easiest place to grow tomatoes - inside or outdoors, given my skill level? "
-    "I live in Austin Texas. Do you have any recommendations for a beginner? Also when should I plant them? "
-    "Please keep it short and simple!",
-]
-
-
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--upstream", required=True, type=Path)
@@ -59,7 +52,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--filler-min", type=int, default=32)
     p.add_argument("--filler-max", type=int, default=256)
     p.add_argument("--batch-size", type=int, default=8)
-    p.add_argument("--max-new-tokens", type=int, default=4096)
     p.add_argument("--seed", type=int, default=123, help="Run 2's seed: same texts and filler lengths")
     return p.parse_args()
 
@@ -76,21 +68,6 @@ def align_tokens(a: pd.DataFrame, b: pd.DataFrame) -> tuple[np.ndarray, np.ndarr
     if m[["ia", "ib"]].isna().any().any() or (m["token_a"] != m["token_b"]).any():
         raise ValueError("token tables differ: the two extractions did not tokenize the conversations the same way")
     return m["ia"].to_numpy(int), m["ib"].to_numpy(int)
-
-
-def system_prefix(chat_text: str) -> str:
-    """The chat template's default system message: everything before the first user turn."""
-    return chat_text[:chat_text.index("<|start|>user")]
-
-
-def render_turns(prefix: str, turns: list[dict]) -> str:
-    """A multi-turn Harmony conversation with every turn's CoT kept (as the authors render it for scoring)."""
-    out = prefix
-    for t in turns:
-        out += (f"<|start|>user<|message|>{t['user']}<|end|>"
-                f"<|start|>assistant<|channel|>analysis<|message|>{t['cot']}<|end|>"
-                f"<|start|>assistant<|channel|>final<|message|>{t['final']}<|end|>")
-    return out
 
 
 def summarize(probs: pd.DataFrame) -> pd.DataFrame:
@@ -113,31 +90,19 @@ def summarize(probs: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- GPU steps
 
-def generate_chat(model, tokenizer, messages: list[dict], max_new_tokens: int) -> dict | None:
-    """Greedy reply to a chat history in the native template; None if the reply is incomplete."""
-    import torch
+def authors_gardening_text(upstream: Path, tokenizer) -> str:
+    """The paper's gardening conversation exactly as the authors render it for Figure 20 ("proper_tags")."""
+    import yaml
+    from utils.role_templates import load_chat_template
 
-    text = g.pin_date(tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False))
-    enc = tokenizer(text, add_special_tokens=False, return_tensors="pt").to(model.device)
-    with torch.no_grad():
-        out = model.generate(**enc, max_new_tokens=max_new_tokens, do_sample=False)
-    raw = tokenizer.decode(out[0, enc["input_ids"].shape[1]:], skip_special_tokens=False)
-    parsed = g.parse_harmony(raw)
-    return None if parsed is None else {"cot": parsed[0], "final": parsed[1]}
-
-
-def gardening_conversation(model, tokenizer, max_new_tokens: int) -> tuple[str, list[dict]]:
-    """Regenerate the paper's two-turn gardening conversation; return it rendered with both CoTs, and its turns."""
-    turns, history = [], []
-    for user in GARDENING_USER_TURNS:
-        history.append({"role": "user", "content": user})
-        reply = generate_chat(model, tokenizer, history, max_new_tokens)
-        if reply is None:
-            raise RuntimeError(f"gardening turn {len(turns) + 1} did not finish within {max_new_tokens} tokens")
-        turns.append({"user": user, **reply})
-        history.append({"role": "assistant", "thinking": reply["cot"], "content": reply["final"]})
-    prefix = system_prefix(g.pin_date(tokenizer.apply_chat_template([{"role": "user", "content": "x"}], tokenize=False)))
-    return render_turns(prefix, turns), turns
+    m = [x["content"] for x in yaml.safe_load((upstream / "experiments/role-analysis/config/tomato.yaml")
+                                               .read_text(encoding="utf-8"))["gptoss-20b"]]
+    template = load_chat_template(str(upstream / "utils/chat_templates"), "gptoss-20b")
+    return (tokenizer.bos_token or "") + tokenizer.apply_chat_template(
+        [{"role": "system", "content": m[0]}, {"role": "user", "content": m[1]},
+         {"role": "assistant", "content": f"<think>{m[2]}</think>{m[3]}"}, {"role": "user", "content": m[4]},
+         {"role": "assistant", "content": f"<think>{m[5]}</think>{m[6]}"}],
+        chat_template=template, tokenize=False, add_generation_prompt=False)
 
 
 def recipe_activations(model, tokenizer, content, filler, args, layers, recipe: str):
@@ -174,6 +139,10 @@ def main() -> None:
     args = parse_args()
     sys.path.insert(0, str(args.upstream.resolve()))
     import torch
+    # Fail in seconds, not after the model loads: everything later steps import.
+    import cuml, cupy, yaml  # noqa: F401
+    from utils.role_templates import load_chat_template  # noqa: F401
+    from demo.simple_test_helpers import label_gptoss_content_roles  # noqa: F401
 
     layers = [int(x) for x in args.layers.split(",")]
     args.out.mkdir(parents=True, exist_ok=True)
@@ -181,6 +150,7 @@ def main() -> None:
 
     convs = json.loads((args.run2 / "zero_shot_conversations.json").read_text())
     padded = torch.load(args.run2 / "zero_shot.pt", weights_only=False)
+    run2_gate = json.loads((args.run2 / "gate.json").read_text())["gate"]
     with open(args.run2 / "probes.pkl", "rb") as f:
         folds = pickle.load(f)["folds"]
     if padded["layers"] != layers:
@@ -196,9 +166,7 @@ def main() -> None:
     # Zero-shot inputs: run 2's conversations unpadded, and the gardening reference.
     zs_tok, zs_hs = g.zero_shot_activations(model, tokenizer, convs, layers)
     ia, ib = align_tokens(padded["tok"], zs_tok)
-    garden_text, garden_turns = gardening_conversation(model, tokenizer, args.max_new_tokens)
-    (args.out / "gardening_conversation.json").write_text(json.dumps(garden_turns, indent=2))
-    gd_tok, gd_hs = g.text_activations(model, tokenizer, [garden_text], layers)
+    gd_tok, gd_hs = g.text_activations(model, tokenizer, [authors_gardening_text(args.upstream, tokenizer)], layers)
     g.progress(f"zero-shot inputs ready: {len(zs_tok)} run-2 tokens, {len(gd_tok)} gardening tokens")
 
     cos = {}
@@ -214,26 +182,35 @@ def main() -> None:
         "unpadded": (zs_tok, lambda j: zs_hs[zs_tok["sample_ix"].to_numpy(), j, :]),
         "gardening": (gd_tok, lambda j: gd_hs[gd_tok["sample_ix"].to_numpy(), j, :]),
     }
-    frames, heldout = [], []
+    frames, heldout, digests = [], [], {}
     for recipe in g.RECIPES:
         input_df, tok, hs = recipe_activations(model, tokenizer, content, filler, args, layers, recipe)
-        fold = tok["base_seq_ix"].map({b: f for f, bases in folds.items() for b in bases})
-        if fold.isna().any() or {f: tok.loc[fold == f, "base_seq_ix"].nunique() for f in folds} != {
-                f: len(b) for f, b in folds.items()}:
-            raise SystemExit("texts don't match run 2's folds: the corpus stream or seed changed")
-        tok["fold"] = fold
+        tok["fold"] = tok["base_seq_ix"].map({b: f for f, bases in folds.items() for b in bases})
+        if tok["fold"].isna().any():
+            raise SystemExit("base texts missing from run 2's folds")
         d4 = tok[tok["role"].isin(g.DEMO_ROLES)].reset_index(drop=True)
-        g.progress(f"{recipe}: activations for {len(input_df)} prompts")
+        g.progress(f"{recipe}: activations for {len(input_df)} prompts, texts {g.texts_digest(input_df)[:12]}")
+        digests[recipe] = g.texts_digest(input_df)
         for j, layer in enumerate(layers):
             probe, pt = g.fit_and_score(hs[layer], d4, g.DEMO_ROLES, d4["fold"] != "test", d4["fold"] == "test",
                                         "role", args.C)
             heldout.append({"recipe": recipe, "layer": layer, "acc": float(pt["sum"].sum() / pt["count"].sum())})
+            if recipe == "filler" and layer == run2_gate["frozen"]["layer"]:
+                # Fold ids alone can't show the texts are run 2's; its frozen probe's held-out score can.
+                same = abs(heldout[-1]["acc"] - run2_gate["accuracy"][0]) < 0.005
+                heldout[-1]["reproduces_run2"] = same
+                g.progress(f"run 2 reproduction: {heldout[-1]['acc']:.4f} vs {run2_gate['accuracy'][0]:.4f}"
+                           f" -> {'same texts' if same else 'TEXTS OR FIT DIFFER FROM RUN 2'}")
             for name, (vt, vh) in variants.items():
                 frames.append(g.zero_shot_probs_frame(vt, predict(probe, vh(j)), g.DEMO_ROLES)
                               .assign(recipe=recipe, layer=layer, variant=name))
             g.progress(f"{recipe} layer {layer}: held-out {heldout[-1]['acc']:.3f}")
         del hs, tok, d4
         torch.cuda.empty_cache()
+        # Checkpoint: a crash in the next recipe keeps this one's results.
+        pd.concat([f for f in frames if f["recipe"].iat[0] == recipe]).to_csv(
+            args.out / f"zero_shot_probs_{recipe}.csv.gz", index=False)
+        (args.out / "heldout_partial.json").write_text(json.dumps(heldout, indent=2))
 
     probs = pd.concat(frames, ignore_index=True)
     probs.to_csv(args.out / "zero_shot_probs_all.csv.gz", index=False)
@@ -242,7 +219,7 @@ def main() -> None:
                            for k, d in probs.groupby(["recipe", "layer", "variant"])], ignore_index=True)
     per_conv = (probs[probs["role"] == "cot"].groupby(["recipe", "layer", "variant", "prompt_ix"])
                 .agg(cotness=("cot", "mean"), n_cot_tokens=("cot", "size")).reset_index())
-    out = {"exploratory": True, "issue": 3, "C": args.C, "padding_cosine": cos, "heldout": heldout,
+    out = {"exploratory": True, "issue": 3, "C": args.C, "padding_cosine": cos, "heldout": heldout, "texts_sha256": digests,
            "summary": summary.to_dict("records"), "by_position": positions.to_dict("records"),
            "per_conversation": per_conv.to_dict("records"), "seconds_total": round(time.time() - t0, 1)}
     (args.out / "diagnose_zs.json").write_text(json.dumps(out, indent=2, default=float))

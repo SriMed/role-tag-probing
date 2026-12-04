@@ -202,6 +202,14 @@ def build_input_df(content: list[dict], filler: list[dict], tokenizer, max_seqle
     return pd.DataFrame(rows).assign(prompt_ix=lambda d: range(len(d)))
 
 
+def texts_digest(input_df: pd.DataFrame) -> str:
+    """SHA-256 of the base texts in order, so a later run can prove it rebuilt the same data."""
+    import hashlib
+
+    bases = input_df.drop_duplicates("base_seq_ix").sort_values("base_seq_ix")["content"]
+    return hashlib.sha256("\x00".join(bases).encode()).hexdigest()
+
+
 def target_role_tokens(lab: pd.DataFrame, prompts: pd.DataFrame) -> pd.DataFrame:
     """Keep each prompt's content tokens labelled with its own target role, dropping filler and tags."""
     m = lab.merge(prompts.rename(columns={"role": "target_role"}), on="prompt_ix", how="left")
@@ -645,6 +653,7 @@ def main() -> None:
         "five_role_heldout": [five["acc"], five["ci_lo"], five["ci_hi"]],
         "confusion_gate_layer": confusion(probe4, hs[gate_layer], d4[test_mask], DEMO_ROLES),
         "tokens_per_role": counts,
+        "texts_sha256": texts_digest(input_df),
         "n_texts_per_fold": {f: len(b) for f, b in folds.items()},
         "seconds_extract": round(t_extract, 1), "seconds_total": round(time.time() - t0, 1),
         "args": {k: str(v) for k, v in vars(args).items()},

@@ -35,22 +35,6 @@ def test_align_tokens_refuses_mismatched_tokenizations():
         diag.align_tokens(_tok([(0, "cot", 0, "We"), (0, "cot", 1, "x")]), _tok([(0, "cot", 0, "We")]))
 
 
-def test_system_prefix_is_everything_before_the_first_user_turn():
-    text = "<|start|>system<|message|>You are ChatGPT.<|end|><|start|>user<|message|>Hi<|end|>"
-    assert diag.system_prefix(text) == "<|start|>system<|message|>You are ChatGPT.<|end|>"
-
-
-def test_render_turns_keeps_every_turns_cot():
-    turns = [{"user": "U1", "cot": "C1", "final": "F1"}, {"user": "U2", "cot": "C2", "final": "F2"}]
-    out = diag.render_turns("SYS", turns)
-    assert out == ("SYS<|start|>user<|message|>U1<|end|>"
-                   "<|start|>assistant<|channel|>analysis<|message|>C1<|end|>"
-                   "<|start|>assistant<|channel|>final<|message|>F1<|end|>"
-                   "<|start|>user<|message|>U2<|end|>"
-                   "<|start|>assistant<|channel|>analysis<|message|>C2<|end|>"
-                   "<|start|>assistant<|channel|>final<|message|>F2<|end|>")
-
-
 def test_summarize_reports_each_condition_with_both_averages_and_the_assistant_leak():
     rows = []
     for layer, cot_p in ((12, 0.8), (16, 0.4)):
