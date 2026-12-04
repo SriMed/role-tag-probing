@@ -1,6 +1,6 @@
 # Is the role tag lost, or outweighed?
 
-An interpretability study of prompt injection on gpt-oss-20b. It is a BlueDot Technical AI Safety Project Sprint project, advised by Julián Szereszewski.
+An interpretability study of prompt injection on gpt-oss-20b, advised by Julián Szereszewski.
 
 ## Quick hits
 
