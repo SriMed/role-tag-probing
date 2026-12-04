@@ -35,9 +35,9 @@ Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role 
 
 A Hopper-class NVIDIA card (H100 or H200). The demo loads a flash-attention 3 kernel, which targets Hopper, and fits probes with RAPIDS cuML, which needs an NVIDIA GPU. So don't substitute an A100 (older generation), an RTX PRO 6000 (newer Blackwell generation) or AMD cards (MI300X and similar), even when they're cheaper or available. Also allow at least 128GB of system RAM. The gate script keeps four layers of activations for 250 texts × 5 tags × up to about 1,300 tokens in memory, about 30GB, and briefly twice that while filtering.
 
-**On RunPod.** These steps use [RunPod](https://www.runpod.io/pricing): it bills by the second, its template gives a `/workspace` volume, JupyterLab and a browser terminal, and `stage0_setup.sh` assumes that layout. Vast.ai is cheaper but is a marketplace of individual hosts, so you have to vet each machine yourself.
+**On RunPod.** These steps use [RunPod](https://www.runpod.io/pricing): it bills by the second, its template gives a container disk, a `/workspace` volume, JupyterLab and a browser terminal. `stage0_setup.sh` puts everything on the container disk under `/root`; `/workspace` is used only to move files in and out. Vast.ai is cheaper but is a marketplace of individual hosts, so you have to vet each machine yourself.
 
-1. Add about $25 of credit. Stage 0 needs well under one GPU hour. Run 1 on 2026-12-02 took 44 minutes of pod time in total, about $2.60 on an H200: setup took about 2 minutes once the pins in `stage0_setup.sh` were in place, and one gate pass took 13 minutes. The rest was debugging and a diagnostic. Run 2 (paper recipe, same day) took about 25 minutes of pod time, about $1.50: 5 minutes of setup, a 16-minute gate pass, and the download.
+1. Add about $25 of credit. Stage 0 needs well under one GPU hour. Run 1 on 2026-12-02 took 44 minutes of pod time in total, about $2.60 on an H200: setup took about 2 minutes once the pins in `stage0_setup.sh` were in place, and one gate pass took 13 minutes. The rest was debugging and a diagnostic. Run 2 (paper recipe, same day) took about 25 minutes of pod time, about $1.50: 5 minutes of setup, a 16-minute gate pass, and the download. Run 3 (the zero-shot diagnostic, 2026-12-03) took about 35 minutes on an H100 NVL at $3.19/hr, about $1.86. That included roughly 10–15 minutes lost to the `/workspace` problem described under step 4, and a 15-minute script run.
 2. **Pods → Deploy**, then choose the **PyTorch** template (2.8.0 with CUDA 12.8 when written). The setup script builds its own environment, so the template's torch version doesn't matter.
 3. Pick the GPU. Search `H100`, open the **Available** tab, and allow Community Cloud in **Filter**. Take the first available card, in this order:
 
@@ -50,10 +50,10 @@ A Hopper-class NVIDIA card (H100 or H200). The demo loads a flash-attention 3 ke
 
    Prices are from RunPod's pricing page and deploy screen, checked 2026-12-01. Check the pod lists at least 128GB of RAM. If no Hopper card is free, wait and check back; capacity moves within hours.
 4. Expand **Storage**:
-   - **Container disk:** 50GB, because the installs are large.
-   - **Volume disk:** 60GB, mounted at `/workspace`. Stage 0 stores about 25–35GB there: 13.8GB of gpt-oss-20b weights, about 10–20GB of Python environment (estimated), and a few MB of outputs.
+   - **Container disk:** 60GB. It holds everything: 13.8GB of gpt-oss-20b weights, about 15–20GB of Python environment and caches, the repo and the outputs.
+   - **Volume disk:** 10GB at `/workspace`, used only to move files in and out. Pods are terminated in the same sitting, so nothing needs to persist.
    - Leave **Network volume** off. It ties the pod to one data center, which makes a free H100 harder to find.
-   - **Check what `/workspace` is** with `mount | grep workspace`. On some Secure Cloud hosts it's a network FUSE filesystem (MooseFS, `mfs#…`) even with no network volume. The image sets `UV_CACHE_DIR`, `PIP_CACHE_DIR` and `HF_HOME` under `/workspace`, and upstream's `setup_python.sh` sets `UV_CACHE_DIR=/workspace/.uv-cache`. On MooseFS, `uv venv` hung on a lock and wheel installs crawled at about 15 MB/s (run 3, H100 NVL, US-KS-2, 2026-12-03). Fix: put everything on the container disk. Point those variables at `/root/...`, edit upstream's `UV_CACHE_DIR` line, and run setup with `UPSTREAM_DIR=/root/upstream HF_CACHE=/root/hf` and the repo under `/root`. Setup then took about 2 minutes at about 117 MB/s.
+   - **Why not `/workspace`:** on some Secure Cloud hosts it's a network FUSE filesystem (MooseFS, `mfs#…` in `mount`) even with no network volume. The image and upstream's `setup_python.sh` point the uv, pip and Hugging Face caches there. On MooseFS, `uv venv` hung on a lock and wheel installs crawled at about 15 MB/s. On the container disk the same host downloaded at about 117 MB/s, and setup took about 2 minutes (run 3, H100 NVL, US-KS-2, 2026-12-03). `stage0_setup.sh` now overrides those paths and stops if upstream's script still points at `/workspace`.
 5. Deploy. When the pod shows **Running**, **Connect → JupyterLab**.
 
 **With the RunPod Claude Code plugin** (`runpod@runpod`, signed in through `/mcp`), the agent can do steps 1–5 itself: create the pod with a CUDA floor of 12.8, push the repo (about 50KB) and run commands through `exec-pod`, and terminate the pod. `exec-pod` waits at most 25 seconds per call, so start long steps with `nohup … > log 2>&1 &` and poll the log. Capacity filtered to exactly CUDA 12.8 can read "Out" while hosts with newer drivers (13.x) have stock; those run the 12.8 template fine. The agent asks before every create or terminate.
@@ -73,10 +73,10 @@ The repo is private, so upload a snapshot rather than putting GitHub credentials
 git archive --format=tar.gz -o ~/Desktop/role-tag-probing.tar.gz HEAD
 ```
 
-Drag the file into `/workspace` in JupyterLab's file browser, then open **File → New → Terminal**:
+Drag the file into `/workspace` in JupyterLab's file browser, then open **File → New → Terminal** and unpack it onto the container disk:
 
 ```bash
-mkdir -p /workspace/role-tag-probing && tar -xzf /workspace/role-tag-probing.tar.gz -C /workspace/role-tag-probing
+mkdir -p /root/role-tag-probing && tar -xzf /workspace/role-tag-probing.tar.gz --no-same-owner -C /root/role-tag-probing
 ```
 
 Run everything below inside `tmux`, so a closed browser tab doesn't kill the run. If the tab closes, open a new terminal and run `tmux attach` to get back:
@@ -86,10 +86,10 @@ apt-get update && apt-get install -y tmux && tmux
 ```
 
 ```bash
-cd /workspace/role-tag-probing && bash scripts/stage0_setup.sh
+cd /root/role-tag-probing && bash scripts/stage0_setup.sh
 ```
 
-This clones the upstream repo at a pinned commit into `/workspace/upstream`, runs its `setup_python.sh` with the project path fixed, transformers bumped to 5.9.0 (the newest v5 that still accepts upstream's `kernels` pin) and RAPIDS moved from the nonexistent 25.9 to 25.10, downloads the model weights in the background meanwhile, and prints the torch, transformers and cuML versions. If the flash-attention wheel or RAPIDS install fails, note the error in the run log before working around it.
+This clones the upstream repo at a pinned commit into `/root/upstream`, keeps every cache under `/root`, runs its `setup_python.sh` with the project path fixed, transformers bumped to 5.9.0 (the newest v5 that still accepts upstream's `kernels` pin) and RAPIDS moved from the nonexistent 25.9 to 25.10, downloads the model weights in the background meanwhile, and prints the torch, transformers and cuML versions. If the flash-attention wheel or RAPIDS install fails, note the error in the run log before working around it.
 
 ## 3. Run the gate
 
@@ -98,13 +98,13 @@ Run 1 (2026-12-02) also executed the upstream demo notebook as written. The pape
 Start the zero-shot generation first and the main run once it has loaded the model, so both don't download the attention kernel at once. The 12 conversations then generate while activations are extracted. The main run streams the corpus texts while its model loads, frees its copy of the model after extraction, runs the dev grid, and only then waits for the zero-shot outputs:
 
 ```bash
-cd /workspace/role-tag-probing && PY=/workspace/upstream/.venv/bin/python && mkdir -p outputs/stage0
-nohup timeout 90m $PY scripts/stage0_gate.py --upstream /workspace/upstream --out outputs/stage0 --generate-zero-shot-only > /workspace/zs.log 2>&1 & echo $! > /workspace/zs.pid
-until grep -q "model loaded" /workspace/zs.log || grep -q Traceback /workspace/zs.log; do sleep 5; done
-nohup timeout 120m $PY scripts/stage0_gate.py --upstream /workspace/upstream --out outputs/stage0 --zero-shot-dir outputs/stage0 > /workspace/gate.log 2>&1 & echo $! > /workspace/gate.pid
+cd /root/role-tag-probing && PY=/root/upstream/.venv/bin/python && mkdir -p outputs/stage0
+nohup timeout 90m $PY scripts/stage0_gate.py --upstream /root/upstream --out outputs/stage0 --generate-zero-shot-only > /root/zs.log 2>&1 & echo $! > /root/zs.pid
+until grep -q "model loaded" /root/zs.log || grep -q Traceback /root/zs.log; do sleep 5; done
+nohup timeout 120m $PY scripts/stage0_gate.py --upstream /root/upstream --out outputs/stage0 --zero-shot-dir outputs/stage0 > /root/gate.log 2>&1 & echo $! > /root/gate.pid
 ```
 
-Follow progress with `grep -a '^\[stage0' /workspace/zs.log /workspace/gate.log`. Each process prints short stage markers with elapsed minutes. Dropping both `--generate-zero-shot-only` and `--zero-shot-dir` runs everything in one process, one step after the other. Expect about 20–25 minutes from the first launch: about 6 for extraction, 5–10 for the dev grid, and zero-shot finishing in between.
+Follow progress with `grep -a '^\[stage0' /root/zs.log /root/gate.log`. Each process prints short stage markers with elapsed minutes. Dropping both `--generate-zero-shot-only` and `--zero-shot-dir` runs everything in one process, one step after the other. Expect about 20–25 minutes from the first launch: about 6 for extraction, 5–10 for the dev grid, and zero-shot finishing in between.
 
 [`scripts/stage0_gate.py`](../scripts/stage0_gate.py) follows Appendix G of [Ye et al.](https://arxiv.org/abs/2603.12277), reusing the demo's model load, Harmony wrapping, activation site and labeller:
 
@@ -136,7 +136,7 @@ Outputs, all gitignored, in `outputs/stage0/`:
 First save the outputs and shut the pod down. The outputs are a few MB, so download them rather than keeping the pod:
 
 ```bash
-cd /workspace/role-tag-probing && tar -czf /workspace/stage0-results.tar.gz outputs/stage0
+cd /root/role-tag-probing && tar -czf /workspace/stage0-results.tar.gz outputs/stage0
 ```
 
 Download it with `runpodctl send` and `runpodctl receive` (see step 1), or in JupyterLab right-click `stage0-results.tar.gz` → **Download**. Unpack it under `outputs/`, which is gitignored. Keep `probes.pkl`, because Stage 1 reuses it. Then **Terminate** the pod in RunPod, not Stop. A stopped pod still bills its volume at $0.20/GB/month, and it may not get its GPU back on restart. Rebuilding takes a few minutes of setup, far cheaper than idle storage or an idle GPU. Check that the pod is gone and the credit balance has stopped falling.

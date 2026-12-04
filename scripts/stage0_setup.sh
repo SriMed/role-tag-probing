@@ -1,7 +1,14 @@
 #!/bin/bash
-# Stage 0 environment setup on a rented H100 (RunPod-style box, root, CUDA 12, /workspace volume).
+# Stage 0 environment setup on a rented H100 (RunPod-style box, root, CUDA 12).
 #
-# Clones the upstream repo at a pinned commit and runs its setup_python.sh with three fixes:
+# Everything (the upstream clone, its venv, the uv/pip/HF caches and the weights) goes on the
+# container disk under /root, never on /workspace. On some RunPod Secure Cloud hosts /workspace is a
+# MooseFS FUSE network mount: there `uv venv` hung on its cache lock and wheel installs crawled at
+# about 15 MB/s, against about 117 MB/s once everything moved to /root (run 3, 2026-12-03). The image
+# points UV_CACHE_DIR, PIP_CACHE_DIR, HF_HOME and VIRTUALENV_OVERRIDE_APP_DATA at /workspace, and
+# upstream's setup_python.sh sets UV_CACHE_DIR and UV_PYTHON_INSTALL_DIR there, so both are overridden below.
+#
+# Clones the upstream repo at a pinned commit and runs its setup_python.sh with these fixes:
 #   1. its hardcoded PROJECT_DIR points at this clone instead of the authors' path;
 #   2. transformers is bumped from 4.57.5 to 5.9.0, because the demo notebook refuses to run below
 #      v5. 5.9.0 was the newest release when upstream published (2026-05-31), and it still accepts
@@ -13,19 +20,25 @@
 #   4. scikit-learn is pinned to 1.7.2 after the upstream installs, because cuML 25.10 fails to
 #      import with scikit-learn >= 1.8 (found on the first H200 run, 2026-12-02).
 # It also downloads the gpt-oss-20b weights in the background while packages install, into the
-# cache both the notebook and the gate script read (/workspace/hf), so no GPU time waits on them.
+# cache both the notebook and the gate script read (/root/hf), so no GPU time waits on them.
 #
 # Usage (on the GPU box):
 #   bash scripts/stage0_setup.sh            # defaults below
-#   UPSTREAM_DIR=/workspace/upstream bash scripts/stage0_setup.sh
+#   UPSTREAM_DIR=/root/upstream bash scripts/stage0_setup.sh
 set -euo pipefail
 
 UPSTREAM_REPO="https://github.com/role-confusion/prompt-injection-as-role-confusion.git"
 UPSTREAM_SHA="ec333c40fd43fe991e1ebf66765051b6d7e35784"  # master on 2026-11-27
-UPSTREAM_DIR="${UPSTREAM_DIR:-/workspace/upstream}"
+UPSTREAM_DIR="${UPSTREAM_DIR:-/root/upstream}"
 TRANSFORMERS_SPEC="${TRANSFORMERS_SPEC:-transformers==5.9.0}"
 RAPIDS_SPEC="${RAPIDS_SPEC:-25.10.*}"
-HF_CACHE="${HF_CACHE:-/workspace/hf}"
+HF_CACHE="${HF_CACHE:-/root/hf}"
+LOG_DIR="${LOG_DIR:-/root}"
+
+# Keep every cache off /workspace (see the header).
+export UV_CACHE_DIR=/root/.uv-cache PIP_CACHE_DIR=/root/.cache/pip HF_HOME=/root/.cache/huggingface \
+  VIRTUALENV_OVERRIDE_APP_DATA=/root/.cache/virtualenv
+mount | grep -q " /workspace type fuse" && echo "Note: /workspace is a FUSE network mount; keep outputs small there."
 
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 
@@ -39,7 +52,7 @@ from huggingface_hub import snapshot_download
 snapshot_download('openai/gpt-oss-20b', cache_dir='$HF_CACHE', ignore_patterns=['original/*', 'metal/*'])
 print('prefetch done')
 "
-) > /workspace/prefetch.log 2>&1 &
+) > "$LOG_DIR/prefetch.log" 2>&1 &
 PREFETCH_PID=$!
 
 if [ ! -d "$UPSTREAM_DIR/.git" ]; then
@@ -55,11 +68,14 @@ sed \
   -e "s|transformers==4.57.5|\"$TRANSFORMERS_SPEC\"|" \
   -e "s|cudf-cu12==25\.9\.\*|cudf-cu12==$RAPIDS_SPEC|" \
   -e "s|cuml-cu12==25\.9\.\*|cuml-cu12==$RAPIDS_SPEC|" \
+  -e "s|^export UV_CACHE_DIR=.*|export UV_CACHE_DIR=$UV_CACHE_DIR|" \
+  -e "s|^export UV_PYTHON_INSTALL_DIR=.*|export UV_PYTHON_INSTALL_DIR=/root/.uv-python|" \
   "$UPSTREAM_DIR/setup_python.sh" > "$PATCHED"
 
 grep -q "PROJECT_DIR=\"$UPSTREAM_DIR\"" "$PATCHED" || { echo "PROJECT_DIR patch failed"; exit 1; }
 grep -q "$TRANSFORMERS_SPEC" "$PATCHED" || { echo "transformers patch failed"; exit 1; }
 grep -q "cuml-cu12==$RAPIDS_SPEC" "$PATCHED" || { echo "RAPIDS patch failed"; exit 1; }
+if grep -q "/workspace" "$PATCHED"; then echo "upstream setup still points at /workspace:"; grep -n "/workspace" "$PATCHED"; exit 1; fi
 
 bash "$PATCHED"
 
@@ -81,7 +97,7 @@ EOF
 if wait "$PREFETCH_PID"; then
   echo "Weights cached in $HF_CACHE"
 else
-  echo "Weight prefetch failed (see /workspace/prefetch.log); the first model load will download them instead"
+  echo "Weight prefetch failed (see $LOG_DIR/prefetch.log); the first model load will download them instead"
 fi
 
 echo "Setup done. Python: $PY"

@@ -21,7 +21,7 @@ layer x variant) and probes_e1_layer.pkl (both recipes' probes at --e1-layer, wi
 control, for E1's probe rule in #3).
 
 Usage, on the GPU pod from the repo root:
-    $PY scripts/stage0_diagnose_zs.py --upstream /workspace/upstream --run2 outputs/stage0-run2 --out outputs/diag
+    $PY scripts/stage0_diagnose_zs.py --upstream /root/upstream --run2 outputs/stage0-run2 --out outputs/diag
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--upstream", required=True, type=Path)
     p.add_argument("--run2", required=True, type=Path, help="Run 2's outputs/stage0 directory")
     p.add_argument("--out", type=Path, default=Path("outputs/stage0-diag"))
-    p.add_argument("--cache-dir", default="/workspace/hf")
+    p.add_argument("--cache-dir", default="/root/hf")
     p.add_argument("--layers", default="8,12,16,20")
     p.add_argument("--e1-layer", type=int, default=16, help="Layer of the probes E1 may use (rule fixed in #3)")
     p.add_argument("--n-boot", type=int, default=1000)

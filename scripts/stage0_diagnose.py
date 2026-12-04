@@ -13,7 +13,7 @@ Checks, cheapest first, each against a stated prediction:
 Also prints activation scale at the probed site (outlier dimensions would explain a failing fit).
 
 Usage (on the GPU box, from the repo root):
-  /workspace/upstream/.venv/bin/python scripts/stage0_diagnose.py --upstream /workspace/upstream
+  /root/upstream/.venv/bin/python scripts/stage0_diagnose.py --upstream /root/upstream
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def main() -> None:
 
     out: dict = {}
     rng = np.random.default_rng(a.seed)
-    model, tok = g.load_model("/workspace/hf")
+    model, tok = g.load_model("/root/hf")
     progress("model loaded")
     input_df = g.build_input_df(g.load_raw_texts(a.n_samples, a.seed), tok, 512)
 

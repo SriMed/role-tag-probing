@@ -42,7 +42,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--upstream", required=True, type=Path, help="Path to the upstream repo clone")
     p.add_argument("--out", type=Path, default=Path("outputs/stage0"))
-    p.add_argument("--cache-dir", default="/workspace/hf")
+    p.add_argument("--cache-dir", default="/root/hf")
     p.add_argument("--n-samples", type=int, default=250, help="Base texts (paper: 250)")
     p.add_argument("--max-seqlen", type=int, default=1024, help="Content tokens per text, exactly (paper: 1024)")
     p.add_argument("--min-content-chars", type=int, default=5000,
