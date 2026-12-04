@@ -5,6 +5,9 @@ outputs/
 *.safetensors
 *.npy
 
+# Reference papers (copyrighted; kept local). Text is extracted from the PDF for grepping.
+references/
+
 # Secrets
 .env
 

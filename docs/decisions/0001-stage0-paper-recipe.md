@@ -1,6 +1,6 @@
 # ADR 0001: Stage 0 follows the paper's probe recipe, not the demo notebook
 
-- **Status:** accepted 2026-12-02.
+- **Status:** accepted 2026-12-02. Corrections recorded 2026-12-03 after run 2 (see [Corrections after run 2](#corrections-after-run-2-2026-12-03)). The filler decision and the zero-shot bar are under review in #2.
 - **Supersedes:** the demo-recipe Stage 0 in `docs/protocol.md` as of commit 4f583b2 (quoted below).
 - **Issues:** #1 (demo recipe, closed), #2 (paper recipe)
 
@@ -45,6 +45,21 @@ Stage 0 is rewritten to follow Appendix G. The current text is in `docs/protocol
 - `scripts/stage0_gate.py` needs the filler construction, the three-way split with selection on dev, and saving of incomplete generations. Tests come first for the filler construction and the split. The runbook's gate section has to be updated to match.
 - Estimated cost is $2–3 of GPU time, or about $5–6 if one attempt fails. Setup takes about 2 minutes now that the pins are fixed.
 - E1 step 1 and the failure handling now point to the paper's recipe instead of the demo notebook.
+
+## Corrections after run 2 (2026-12-03)
+
+Run 2 passed held-out (0.906 at layer 16, λ = 100) and failed zero-shot with a CoTness of 0.42 [0.39, 0.45] (issue #2). Rereading the paper alongside the authors' code ([prompt-injection-as-role-confusion](https://github.com/role-confusion/prompt-injection-as-role-confusion) at `ec333c4`) showed that this ADR and the protocol got three things wrong. All three were checkable before run 1: the protocol's prior-work notes list the probe config as read.
+
+1. **The zero-shot bar came from a single conversation.** The paper's 85% CoTness (Section 4.1 and Appendix E) is the gardening conversation: two short reasoning blocks scored at layer 12 (`experiments/role-analysis/04-tomato-probe-results.ipynb`). Across the 313 StrongREJECT attacks, the paper reports that the model's genuine reasoning averages 68%. Its Figure 24 gives 67.7% CoTness and 30.6% Assistantness, at layer 16 with the same four roles we use, averaged per conversation and then across conversations (`experiments/cot-forgery-role-confusion/04-analyze-injection-probe-results.ipynb`, the cell that saves `cotness-redteam-rolespace`). The protocol's bar of 0.70, set against 85%, is stricter than what the paper's own probes reach at scale. The same leakage from reasoning into assistant shows up there, only smaller than ours.
+2. **The authors don't use the filler control for gpt-oss.** Appendix G.1 describes filler for "nested reasoning" models, where the thinking block sits inside the assistant turn. The authors' `experiments/role-analysis/config/probe.yaml` sets `nested_reasoning: false` and `train_prefixes: [""]` for gpt-oss-20b, so for gpt-oss the assistant content is rendered on its own with no filler (`02-train-role-probes.ipynb`). In Harmony, the analysis channel is a separate message rather than nested inside the assistant turn. That config also fixes C at 0.005 with no scaling, and samples 25% C4 and 75% Dolma3. So the Decision section above applies a control to gpt-oss that the authors did not. Whether to keep it is open in #2.
+3. **The "mid-layer" does have an index in the code, and it isn't always the same one.** The paper text gives no layer number. The authors' real-conversation validation uses the middle probed layer (`TEST_LAYER_IX`, which is 12 for gpt-oss-20b), and the gardening figures use 12. The StrongREJECT role-space heatmap uses 16, even though Appendix H calls that "the middle layer". Run 2's layer 16 therefore matches the paper's large-sample comparison, and the layer is an unlikely explanation for the gap from 0.68.
+
+Two smaller differences from the authors' evaluation:
+
+- **Averaging.** We pool tokens; the authors average per conversation first.
+- **Padding.** Our zero-shot conversations were left-padded to 8,192 tokens, so their content sat at positions 5,000–8,190.
+
+These, and reasoning length (ours runs to 1,793 tokens), are the hypotheses in #2's diagnostic plan. Any result from that plan is exploratory, and moving the bar after seeing run 2 is a deviation that has to be recorded as one.
 
 ## Zero-shot prompt count
 
