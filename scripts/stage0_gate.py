@@ -53,7 +53,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--test-frac", type=float, default=0.2)
     p.add_argument("--layers", default="8,12,16,20", help="Candidate layers; dev picks one")
     p.add_argument("--min-cotness", type=float, default=0.70,
-                   help="Zero-shot floor on mean CoTness of the model's own CoT tokens (paper: 0.85)")
+                   help="Zero-shot floor on mean CoTness of the model's own CoT tokens. The paper reports 0.85 on one "
+                        "example and 0.68 at scale; the bar is under review (ADR 0001)")
     p.add_argument("--zs-max-new-tokens", type=int, default=4096)
     p.add_argument("--min-zs-convs", type=int, default=8, help="Fewest complete conversations for a valid check")
     p.add_argument("--generate-zero-shot-only", action="store_true",
