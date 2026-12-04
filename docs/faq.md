@@ -310,7 +310,7 @@ Sixteen assumptions, grouped by what they're about. ⚠ marks the four that coul
 
 8. ⚠ **A tag signal separate from style exists and is linearly readable.** *Might fail:* then the result is H0, which is informative only if E1 is clean enough to trust. *Check:* the E1 pilot. After erasure, see whether a probe recovers the tag above chance on neutral text.
 9. **Erasing by style removes a and b but leaves c.** The fallback for the hard case rests on this. *Might fail:* if c also shifts a little with style, part of it gets erased too. *Check:* an open question for my advisor; also report how much tag information each erasure leaves.
-10. ⚠ **Steering along the tag direction tests whether the model uses the tag, not just whether it can be pushed around.** *Check:* measure strength in multiples of the natural user-vs-reasoning gap, compare against matched-norm random directions, and track benign accuracy, over-refusal and coherence.
+10. ⚠ **If steering along the tag direction lowers attacks, the tag at about its natural size can sway the decision, not just a large push overriding style.** Even then, E3 can't show the model uses the tag without a push (see Doesn't E3 show whether the model uses the tag?). *Check:* measure strength in multiples of the natural user-vs-reasoning gap, compare against matched-norm random directions, and track benign accuracy, over-refusal and coherence.
 11. **One token position and layer captures the signal.** *Check:* sweep layers in the pilot before fixing one.
 
 **Tools and resources**
