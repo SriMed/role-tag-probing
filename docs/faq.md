@@ -195,19 +195,9 @@ Not as a shortcut it learned in training. The worry here is whether the probe re
 
 **Why gpt-oss doesn't need it.** In gpt-oss's chat format (Harmony), the reasoning (`analysis`) and the answer (`final`) are separate messages, each with its own header. Every training example is "header + the same 1,024 tokens", so each token sits at the same distance from its own tag under all five tags. Distance can't predict the label, so the probe can't learn it. The authors' gpt-oss config sets `nested_reasoning: false` with no prefixes, and their Appendix K describes these probes as trained at "identical token positions across all tag variants". Applying the nested-model control to gpt-oss anyway, which the authors did not do, lowered Stage 0's per-conversation CoTness at layer 16 from 0.69 to 0.46 ([ADR 0002](decisions/0002-stage0-partial-result.md)).
 
-**What distance can still do.** The tag's signal could still fade with distance, even if nothing in training rewarded proximity. An exploratory rescoring of the 11 Stage 0 conversations (`scripts/stage0_distance.py`, no-filler probe, layer 16), chosen after Stage 0's results were known, shows the following. Distance counts tokens after the end of the role's header. The per-token scores it reads are run outputs and are not published, so a reader can check the method but not these numbers.
+**What distance can still do.** The tag's signal could still fade with distance, even if nothing in training rewarded proximity. An exploratory rescoring of the Stage 0 conversations ([results](results.md#cotness-by-distance-from-the-tag-exploratory)) finds that the model's reasoning tokens read as CoT up to about 500 tokens from the tag and then drift toward assistant, while assistant tokens hold their label at the same distances. So the probe isn't simply reading closeness to any tag. The fading is confounded with content, though: the long reasoning blocks in that sample are degenerate and answer-like, and the paper finds that style drives perceived role.
 
-| Distance from tag (tokens) | 0–31 | 32–127 | 128–511 | 512–1,023 | 1,024+ |
-| --- | --- | --- | --- | --- | --- |
-| CoT tokens read as CoT | 0.77 | 0.86 | 0.78 | 0.48 | 0.36 |
-| Assistant tokens read as assistant | 1.00 | 1.00 | 0.98 | 0.99 | 0.99 |
-| Conversations reaching the bin (CoT) | 11 | 11 | 7 | 5 | 3 |
-
-- **CoT fades after about 500 tokens, and the lost share goes to assistant** (0.44 at 512–1,023, 0.51 at 1,024+). The fade appears within each of the three long conversations, so it isn't just about which conversations run long.
-- **Assistant tokens don't fade** at the same distances. A probe that only worked near any tag would fail on both, so the probe isn't simply reading closeness to a tag.
-- **Distance is confounded with content here.** The long CoTs are degenerate: one restates its final answer in answer-style prose over and over, and another loops on one sentence. The paper finds style drives perceived role, so answer-like text reading as assistant fits a style effect as well as a fading tag. Tokens past 1,024 are also beyond the training length.
-
-So the probe can't have learned proximity as a shortcut, but how far the CoT tag's signal reaches is open. E1 handles this by reporting results by distance from the tag, with the cutoff N frozen on the dev split. Both copies of a matched pair share the same text at the same positions, so in E1 a difference between tags at a given distance can't come from content.
+The probe can't have learned proximity as a shortcut, but how far the CoT tag's signal reaches is open. E1 handles this by reporting results by distance from the tag, with the cutoff N frozen on the dev split. Both copies of a matched pair share the same text at the same positions, so in E1 a difference between tags at a given distance can't come from content.
 
 ### How can E1 tell perceived role from tag-only information?
 

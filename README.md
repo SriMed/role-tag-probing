@@ -22,6 +22,7 @@ An interpretability study of prompt injection on gpt-oss-20b, advised by Julián
 
 - [Protocol](docs/protocol.md): hypotheses, experiments, gates and risks. It is the source of truth.
 - [FAQ](docs/faq.md): the same material explained from scratch.
+- [Results](docs/results.md): every measured result so far, with confidence intervals, evidence scope and the script behind each number.
 - Decision records: [ADR 0001](docs/decisions/0001-stage0-paper-recipe.md) covers how the reproduction recipe changed after each run. [ADR 0002](docs/decisions/0002-stage0-partial-result.md) covers why run 3 cleared Stage 0 and which probes the next experiment uses.
 - [Gate script](scripts/stage0_gate.py) and its [tests](tests/test_stage0_gate.py): probe training, splits, controls and the pass/fail rule.
 - [Credences](docs/credences.md): forecasts made before each run, next to the outcomes.
