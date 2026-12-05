@@ -126,7 +126,7 @@ These are the main ways the design could mislead, and how each is handled.
 **Data.**
 
 1. *Probe-training data:* neutral web text wrapped in each role tag, as in the paper, with mid-layer activations taken for every token except the tag tokens.
-2. *Conflict set:* identical CoT-styled text at identical positions with only the tag swapped (user vs think). Replication set: user-styled text under tool vs user tags.
+2. *Conflict set:* identical CoT-styled text at identical positions with only the tag swapped (user vs think). Replication set: user-styled text under tool vs user tags. The CoT-styled text is gpt-oss-20b's own reasoning on benign prompts, as in Experiment 3 of [Ye et al.](https://arxiv.org/abs/2603.12277), which regenerates responses with the target model so the probe sees the model's own voice. Own reasoning is available before Stage 2 and adds no harmful content, which forged CoT would, as a second difference from neutral text. Once Stage 2 data exists, a forged-CoT subset tests whether the result transfers to attack text; that test is planned now, before any E1 result, and its outcome is reported as a transfer check, not as the main E1 result.
 3. *Forged-CoT attacks:* regenerate following the paper: 313 StrongREJECT prompts, each as a styled and a destyled forgery, give the paper's 626 attempts. The repo ships the forgery prompt templates but no generated data. Generation uses OpenRouter and a Hugging Face login for the gated StrongREJECT set. Record prompt versions and sources.
 
 **E1: is the tag decodable? (core)**

@@ -34,9 +34,9 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | Stage 0, paper recipe | Held-out 4-role accuracy at the dev-selected layer and λ, source-text split | ~85% | 0.906 (95% CI 0.884–0.926) at layer 16, λ = 100 |
 | Stage 0, paper recipe | Zero-shot mean CoTness on the model's own CoT | | 0.42 (95% CI 0.39–0.45); CoT tokens split between CoT (0.42) and assistant (0.42) |
 | Stage 0 diagnosis (#3, exploratory) | Zero-shot CoTness on run 2's conversations with no-filler probes, per-conversation mean, unpadded, layer 16 | ~0.6 (range 0.5–0.7) | 0.693 (95% CI 0.598–0.785, bootstrap over 11 conversations); inside the range, near its top |
-| E1 | After projecting out the perceived-role directions, at the frozen layers, beyond distance N, on held-out conflict pairs: a refitted linear probe beats the shuffled-label control | | |
-| E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a refitted linear probe beats the shuffled-label control | | |
-| E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a small MLP probe beats the shuffled-label control while the linear probe doesn't | | |
+| E1 | After projecting out the perceived-role directions, at the frozen layers, beyond distance N, on held-out conflict pairs: a refitted linear probe beats the shuffled-label control | 70% | |
+| E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a refitted linear probe beats the shuffled-label control | 30% | |
+| E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a small MLP probe beats the shuffled-label control while the linear probe doesn't | No estimate | |
 | Stage 2 | Unsteered styled attack success lands within 10 points of the paper's 61% | | |
 | E3 | Steering at strength 1 lowers styled attack success more than every random direction does | | |
 
@@ -45,6 +45,8 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 **Stage 0, paper recipe, recorded 2026-12-02, before the run.** Reasoning: intuition that the paper's recipe (filler control, 1,024 tokens, dev-selected layer and λ) will improve on run 1's 0.776, but maybe not by much. Pass probability and CoTness not given.
 
 **Stage 0 diagnosis, recorded 2026-12-03, before the run.** Reasoning not stated. The agent's predictions were already posted in #3 before this forecast was given, so the two weren't independent. The paper's comparable large-sample figure is 0.68 (layer 16, per-conversation mean).
+
+**E1, recorded 2026-12-05, before any E1 code or run.** Readable after projection: 70%, raised from a first guess of 65% because [Li et al.](https://arxiv.org/abs/2610.16717) find an assistant-versus-user signal on identical neutral text in gpt-oss-20b. Readable after LEACE: 30%, intuition. MLP beyond linear: no estimate, because I couldn't see how to form one. The agent's predictions are posted in #4 after these.
 
 At the end, score the prior and each forecast (a Brier score, the squared gap between probability and outcome, is enough), and write one line on what the misses have in common.
 
@@ -55,3 +57,4 @@ Add an entry after each gate, before the next stage's results come in. Newest la
 | Date | After | H0 | H1 | H2 | What moved it |
 | --- | --- | --- | --- | --- | --- |
 | 2026-11-27 | Nothing run (prior) | 50% | 20% | 30% | Intuition |
+| 2026-12-05 | Stage 0 cleared (run 3) | 50% | 20% | 30% | No change. Stage 0 only reproduced the perceived-role probes, which doesn't bear on H0, H1 or H2 |
