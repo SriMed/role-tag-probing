@@ -346,7 +346,7 @@ Sixteen assumptions, grouped by what they're about. ⚠ marks the four that coul
 
 1. ⚠ **The paper's result reproduces on this project's setup:** forged reasoning succeeds about 61% of the time styled and 10% destyled. *Might fail:* the result may depend on their sampling settings, chat template or grader. *Check:* the Stage 2 gate. It needs OpenRouter credits, and nothing else blocks it.
 2. **The paper's code runs as written.** *Might fail:* the notebooks may assume their paths, keys or package versions. *Check:* run one forgery, one destyle and one grading call end to end before scaling up.
-3. **No one has already separated "tag lost" from "tag outweighed".** *Check:* look for papers citing the role-confusion paper, and for work on role or speaker probes in chat models.
+3. **No one has already separated "tag lost" from "tag outweighed".** *Check:* look for papers citing the role-confusion paper, and for work on role or speaker probes in chat models. *Outcome (2026-12-05):* none of the papers citing it does. The closest read the tag on neutral text or decode role after removing a different subspace; the protocol's [related work](protocol.md#related-work) lists them.
 
 **The data**
 
