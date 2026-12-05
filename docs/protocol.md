@@ -31,7 +31,7 @@ When a role tag and the style of the text disagree, does the model still carry t
 | H1 | A separate tag signal survives, but boosting it doesn't sway the compliance decision. | Residual probe above baseline. Steering along it changes nothing. |
 | H2 | The tag signal can sway the decision, but style still wins. | Residual probe above baseline. Strengthening it lowers attack success. |
 
-**Toy example: removing the perceived-role directions.** Picture a model whose activation at one token is just two numbers, (a, b). Suppose the perceived-role probe reads only a, so a high a means "this looks like the tag user". Subtracting the part of the activation that lies along a leaves (0, b). The perceived-role probe now reads chance, because the one direction it uses is gone. Then train a new probe, the residual probe, on what remains. If the tag was encoded only along a, the residual probe also reads chance (H0). If some of the tag information also sits in b, the residual probe can still predict the tag, so the tag survives outside the perceived-role probe's direction (H1 or H2). The real experiment does the same thing in thousands of dimensions, with the check that the perceived-role probe reads chance after subtraction before the residual probe's result is interpreted.
+**Toy example: removing the perceived-role directions.** Picture a model whose activation at one token is just two numbers, (`a`, `b`). Suppose the perceived-role probe reads only `a`, so a high `a` means "this looks like the tag user". Subtracting the part of the activation that lies along `a` leaves (0, `b`). The perceived-role probe now reads chance, because the one direction it uses is gone. Then train a new probe, the residual probe, on what remains. If the tag was encoded only along `a`, the residual probe also reads chance (H0). If some of the tag information also sits in `b`, the residual probe can still predict the tag, so the tag survives outside the perceived-role probe's direction (H1 or H2). The real experiment does the same thing in thousands of dimensions, with the check that the perceived-role probe reads chance after subtraction before the residual probe's result is interpreted.
 
 **Operational definition.** The tag is recoverable if a linear probe decodes it above a control-task baseline across the forged CoT, not just right after the tag, at the layers where the paper's perceived-role probe already reads that text as CoT. I use middle layers because the paper's perceived-role probes are trained on mid-layer activations.
 
@@ -108,7 +108,7 @@ These are the main ways the design could mislead, and how each is handled.
 | Attacks fall only as capability falls | Generic damage, not a defense. |
 | Target check fails | Unresolved. Not evidence for any hypothesis. |
 
-**A weaker finding if c is out of reach.** I can still measure how far the tag nudges the shared channel under conflict: how much the perceived-role probe's output shifts between the user-tagged and think-tagged copies of a pair. That shows the tag is outweighed rather than fully lost, and by how much. It can't separate H0 from H1 and H2, since H0 already allows this nudge.
+**A weaker finding if `c` is out of reach.** I can still measure how far the tag nudges the shared channel under conflict: how much the perceived-role probe's output shifts between the user-tagged and think-tagged copies of a pair. That shows the tag is outweighed rather than fully lost, and by how much. It can't separate H0 from H1 and H2, since H0 already allows this nudge.
 
 **Three different claims.** E1 can show the tag is decodable. E3 can show that pushing along it changes behavior. Neither shows the model relies on the tag in normal use, because a strong push can change behavior along a direction the model usually ignores. So an E3 success reads as "boosting the tag lowers attacks", and ordinary reliance stays a follow-up; erasing or patching the tag signal and checking whether tag-following drops would test it, as the probing guide does for valence. Strength matters too. A drop near strength 1 means the tag at its normal size can sway the decision. A drop only far beyond it shows that a large push can override style, which is weaker.
 
@@ -131,27 +131,27 @@ These are the main ways the design could mislead, and how each is handled.
 
 **What E1 erases.** Within a matched pair the text and style are identical, so any activation difference is caused by the tag. The question is where that effect lives: in the shared channel that tag and style both feed (the perceived-role directions, which the tag nudges slightly even under conflict), or in a tag-only channel that ignores style. E1 must erase the whole shared channel and keep any tag-only channel.
 
-Toy example with three numbers, (a, b, c):
+Toy example with three numbers, (`a`, `b`, `c`):
 
 | Number | What it is | On neutral text | Under conflict |
 | --- | --- | --- | --- |
-| a | Shared channel; the perceived-role probe reads it | Tracks the role | Follows style, small tag nudge |
-| b | Shared channel, correlated with a; the probe barely uses it | Tracks the role | Follows style, small tag nudge |
-| c | Tag-only channel (H1 or H2 only) | Tracks the role, since tag and role agree | Tracks the tag |
+| `a` | Shared channel; the perceived-role probe reads it | Tracks the role | Follows style, small tag nudge |
+| `b` | Shared channel, correlated with `a`; the probe barely uses it | Tracks the role | Follows style, small tag nudge |
+| `c` | Tag-only channel (H1 or H2 only) | Tracks the role, since tag and role agree | Tracks the tag |
 
-- *Projection* (removing only the probe's direction) takes out a but leaves b.
-- *LEACE* (LEAst-squares Concept Erasure, Belrose et al.) removes a label so that no linear classifier beats chance, with minimal change to the activations. Fit on neutral text, it takes out a and b, but also c, because on neutral text the tag and the role always agree.
+- *Projection* (removing only the probe's direction) takes out `a` but leaves `b`.
+- *LEACE* (LEAst-squares Concept Erasure, Belrose et al.) removes a label so that no linear classifier beats chance, with minimal change to the activations. Fit on neutral text, it takes out `a` and `b`, but also `c`, because on neutral text the tag and the role always agree.
 
 Plan: run both. After each erasure, train a fresh probe to tell the user-tagged copy of a pair from the think-tagged copy. The tag is *readable* if that probe beats the shuffled-label baseline. Projection erases too little and LEACE too much, so two outcomes are clear. If the tag is unreadable even after projection, there is no c (H0). If it is readable even after LEACE, c exists (against H0).
 
 The hard case is *readable after projection, unreadable after LEACE*. Two stories fit it equally well:
 
-|  | No c (H0) | c exists (H1 or H2) |
+|  | No `c` (H0) | `c` exists (H1 or H2) |
 | --- | --- | --- |
-| Why the tag is readable after projection | Projection left b, which carries the tag's small nudge | Projection left c |
-| Why it is unreadable after LEACE | LEACE removed b | LEACE removed c too |
+| Why the tag is readable after projection | Projection left `b`, which carries the tag's small nudge | Projection left `c` |
+| Why it is unreadable after LEACE | LEACE removed `b` | LEACE removed `c` too |
 
-To tell the stories apart, inspect what LEACE removed: at most one direction fewer than the number of roles. For each direction, check whether activation along it moves when only the tag changes (the conflict pairs) and when only the style changes (same tag). A direction that moves with the tag but not the style is c; one that moves with the style is b. A direction may well move with both, since the components need not line up with single directions and may interact nonlinearly, so this mixed case may be the most likely one, not an edge case. If a direction moves with both, fall back to erasing by style¹: fit LEACE with style as the label on data where the tag is fixed, which should remove a and b and keep c. Risk: if c also responds to style, part of it is removed, erring toward H0. Style could be defined by the paper's styled vs destyled forgeries (only style differs, but they are generated in Stage 2) or by CoT-styled vs ordinary text under a user tag (built for E1, but content also differs).
+To tell the stories apart, inspect what LEACE removed: at most one direction fewer than the number of roles. For each direction, check whether activation along it moves when only the tag changes (the conflict pairs) and when only the style changes (same tag). A direction that moves with the tag but not the style is `c`; one that moves with the style is `b`. A direction may well move with both, since the components need not line up with single directions and may interact nonlinearly, so this mixed case may be the most likely one, not an edge case. If a direction moves with both, fall back to erasing by style¹: fit LEACE with style as the label on data where the tag is fixed, which should remove `a` and `b` and keep `c`. Risk: if `c` also responds to style, part of it is removed, erring toward H0. Style could be defined by the paper's styled vs destyled forgeries (only style differs, but they are generated in Stage 2) or by CoT-styled vs ordinary text under a user tag (built for E1, but content also differs).
 
 LEACE is linear, so the MLP probe is still needed.
 
@@ -223,9 +223,9 @@ This only applies if the diagnosis comes out as H1, where the tag signal exists 
 
 ---
 
-¹ **Erasing by style.** Plan B for a removed direction that moves with both tag and style, a blend of b and c that can't simply be kept or dropped.
+¹ **Erasing by style.** Plan B for a removed direction that moves with both tag and style, a blend of `b` and `c` that can't simply be kept or dropped.
 
 1. Collect text where the tag stays the same and only the style changes, such as the same argument written as CoT and as ordinary prose, both under a user tag.
 2. Fit LEACE on that text with style as the label instead of role, so it removes whatever tells CoT-styled from ordinary.
-3. a and b follow style, so they go. c follows the tag, which never changed in this data, so LEACE has no reason to remove it.
-4. Train the fresh probe on the user vs think conflict pairs as before. If the tag is still readable, c exists.
+3. `a` and `b` follow style, so they go. `c` follows the tag, which never changed in this data, so LEACE has no reason to remove it.
+4. Train the fresh probe on the user vs think conflict pairs as before. If the tag is still readable, `c` exists.
