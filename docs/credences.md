@@ -1,6 +1,6 @@
 # Credences
 
-The protocol asks for credences on H0, H1 and H2 to be recorded before anything runs and scored afterwards. They are mine. The [FAQ](faq.md#what-are-the-credences-for) explains why to record them.
+The protocol asks for credences on H0, H1 and H2 to be recorded before anything runs and scored afterwards. They are mine. The [FAQ](faq.md#why-does-the-project-record-credences-before-each-run) explains why to record them.
 
 ## Prior, recorded 2026-11-27, before any run
 
