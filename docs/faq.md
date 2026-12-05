@@ -28,10 +28,21 @@ Not directly. It showed that its probe follows style over the tag, but it never 
 
 Because the two answers call for different kinds of fixes.
 
-- **If the tag is still in there but outweighed**, the model already has the information; it just doesn't weight it enough. You can then adjust the weighting without rebuilding the model:
+- **If the tag is still in there but outweighed (H2)**, the model already has the information; it just doesn't weight it enough. You can then adjust the weighting without rebuilding the model:
   - *Training:* fine-tune with an extra penalty that discourages relying on style, so the model has to lean on the tag instead. Fel et al. call this reliance shaping (see the follow-up in [Reading the results](#reading-the-results-and-questions-a-supervisor-might-ask)).
   - *Steering at inference time:* while the model runs, add a vector to its activations that strengthens the tag signal or weakens the style signal. No retraining needed. [E3](#e3-does-steering-along-the-tag-signal-change-behavior-second-priority) tests exactly this.
-- **If the tag information is gone**, there's nothing to re-weight. You have to change the model itself so the tag can't get washed out. ASIDE is the standard example.
+- **If the tag is still in there but the model ignores it (H1)**, steering won't help, because boosting the signal doesn't move the decision. Two cheaper routes remain, neither tested:
+  - *Detection:* a probe reads the tag signal at inference. If the tag signal says "user-tagged" while the perceived role says "my own reasoning", flag the text as a likely forgery. This is one linear classifier on activations the model already computes, with no change to its weights. It needs the signal to survive real attacks and a low false-alarm rate on ordinary text.
+  - *Training:* a light fine-tune that ties the decision to the tag signal. The signal already exists, so training only has to connect it, not create it.
+- **If the tag information is gone (H0)**, there's nothing to re-weight or read out. You have to change the model itself so the tag can't get washed out. ASIDE is the standard example.
+
+### Wouldn't training the model to distrust forged reasoning backfire?
+
+It would if the distrust were keyed on style, and Section 7.1 of the paper argues exactly this. A model trained to spot suspicious reasoning-like text can't confine that suspicion without correct role perception. It has to distrust all reasoning-style text, including its real chain of thought. The authors list three costs. Attackers can probe for the edge of what counts as suspicious. The model spends capacity second-guessing its own reasoning. And the chain of thought stops reliably explaining what the model does next.
+
+A fix keyed on a tag-only signal is different. Real reasoning sits under the think tag, so it never triggers suspicion; only text from another tag does. That is the confined suspicion Section 7.1 says a style-based defense can't achieve, and it fits the paper's argument that robust defense requires role perception.
+
+The risk is that fine-tuning learns a style or position shortcut instead of the tag. The paper notes fine-tuning on role separation can produce positional shortcuts. A trained fix would need checking afterwards: real reasoning still trusted, and the refusal driven by the tag. A probe-based detector avoids this risk, because it doesn't change how the model treats its own reasoning.
 
 ### What does ASIDE do?
 
@@ -272,6 +283,24 @@ While the model reads forged-CoT tokens, add a vector that pushes their activati
 Partly. Steering gpt-oss-20b against prompt injection has been done: a [LessWrong follow-up](https://www.lesswrong.com/posts/xsWjzToE6ksmzwovk/testing-role-probes-as-a-prompt-injection-defense) subtracted the probe's userness direction at layer 10 and cut injection success from 19.8% to 2.5%.
 
 What's new is *what* gets steered. They steered the perceived-role direction itself, which mixes tag and style, so a drop in attacks fits all three hypotheses. E3 steers only the tag signal left after removing the perceived-role and style directions. That's what lets it bear on H1 (steering changes nothing) versus H2 (steering lowers attacks), though a flat result is weak evidence and a drop doesn't show the model relies on the tag normally. Their write-up also lists gaps E3 is designed to close: steered outputs weren't read, the layer was chosen on the reporting data, and mixture-of-experts routing wasn't checked.
+
+### Why not steer with the raw difference between tags?
+
+Take the same text under a user tag and under a think tag, and subtract the activations. The text is identical, so the whole difference comes from the tag. It's tempting to steer forged reasoning along that difference and see whether attacks stop. The catch is that the tag moves more than one thing.
+
+Use the numbers from the [three-number toy example](#explain-the-erasure-with-a-three-number-toy-example), with made-up values for forged-reasoning text:
+
+| | a (shared, probe reads it) | b (shared, correlated) | c (tag-only) |
+| --- | --- | --- | --- |
+| Under a user tag | 0.3 | 0.2 | +1 |
+| Under a think tag | 0.1 | 0.1 | −1 |
+| Difference | 0.2 | 0.1 | 2 |
+
+Style holds a and b mostly where they are, but the tag still nudges them. Steering with the raw difference pushes a, b and c at once. If attacks drop, you can't tell whether the model refused because its sense of who is speaking moved toward "user" (a and b, the paper's story, H0) or because the tag-only signal moved (c, H2). So E3 removes the perceived-role and style directions first and steers with roughly (0, 0, 2).
+
+**Why H2 would be more than the LessWrong result.** Pushing a works, as the [LessWrong follow-up](#is-e3-new) showed: change who the model thinks is speaking and it behaves differently. But a mostly follows style, which the attacker controls, so in normal runs a good forgery fools it. That steering worked only because the researchers supplied the right answer from outside. c tracks the actual tag, which an attacker writing inside a user message can't change. If boosting c alone lowers attacks, the model has a signal it gives some weight to that a forgery can't fake.
+
+**Why conflict text and not neutral text.** On neutral text nothing in the style says who is speaking, so the tag fully decides a and b. The difference there is mostly the perceived-role direction, which E3 removes anyway. On forged-reasoning text, style holds a and b roughly fixed in both copies, so more of the difference comes from c, if it exists.
 
 ### What are the deliverables?
 
