@@ -280,7 +280,7 @@ While the model reads forged-CoT tokens, add a vector that pushes their activati
 
 ### Is E3 new?
 
-Partly. Steering gpt-oss-20b against prompt injection has been done: a [LessWrong follow-up](https://www.lesswrong.com/posts/xsWjzToE6ksmzwovk/testing-role-probes-as-a-prompt-injection-defense) subtracted the probe's userness direction at layer 10 and cut injection success from 19.8% to 2.5%.
+Partly. Steering gpt-oss-20b against prompt injection has been done: a [LessWrong follow-up](https://www.lesswrong.com/posts/xsWjzToE6ksmzwovk/testing-role-probes-as-a-prompt-injection-defense) reported that subtracting the probe's userness direction at layer 10 cut injection success from 19.8% to 2.5%. The post is no longer publicly available as of 2026-12-05, so these figures can't be rechecked against it.
 
 What's new is *what* gets steered. They steered the perceived-role direction itself, which mixes tag and style, so a drop in attacks fits all three hypotheses. E3 steers only the tag signal left after removing the perceived-role and style directions. That's what lets it bear on H1 (steering changes nothing) versus H2 (steering lowers attacks), though a flat result is weak evidence and a drop doesn't show the model relies on the tag normally. Their write-up also lists gaps E3 is designed to close: steered outputs weren't read, the layer was chosen on the reporting data, and mixture-of-experts routing wasn't checked.
 
