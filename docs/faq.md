@@ -44,6 +44,8 @@ A fix keyed on a tag-only signal is different. Real reasoning sits under the thi
 
 The risk is that fine-tuning learns a style or position shortcut instead of the tag. The paper notes fine-tuning on role separation can produce positional shortcuts. A trained fix would need checking afterwards: real reasoning still trusted, and the refusal driven by the tag. A probe-based detector avoids this risk, because it doesn't change how the model treats its own reasoning.
 
+Two observations from [the authors' LessWrong post](<https://www.lesswrong.com/posts/d8xDGzCEYE639qqEv/a-mechanistic-explanation-of-prompt-injection-and-why-you>) bear on this. The authors state that closed models currently resist CoT Forgery by distrusting reasoning that doesn't sound like their own, which is the style-keyed defense described above. And in the comments, a system prompt telling models to watch for fabricated messages left attack success almost unchanged (gpt-oss-20b stayed at 96%), so warning the model in words isn't a substitute for a fix. The comment figures are as reported, without underlying data.
+
 ### What does ASIDE do?
 
 [ASIDE](https://arxiv.org/abs/2503.10566) (Zverev et al., ICLR 2026) changes how the model turns tokens into vectors. Every data token (text to be processed, like a tool's output) has its embedding rotated by a fixed orthogonal matrix. Instruction tokens are left alone. From the very first layer, instructions and data then sit in distinguishable parts of the space, however the text sounds. The model is then instruction-tuned with this change, and it improves prompt-injection robustness.
@@ -493,7 +495,7 @@ ASIDE requires instruction-tuning the model with new embeddings. It doesn't show
 
 ### "Isn't this already done?"
 
-The project's search found no paper that decodes the tag under conflict after removing the perceived-role directions. The nearest work: Zeng (separate conflict-decision subspaces in Llama), Balp-Straffon et al. (the conflict outcome is decodable even when the model loses it, which is H2's shape), and the LessWrong steering test. The search was a handful of queries and couldn't list the papers citing Ye et al., so this is not a novelty claim.
+The project's search found no paper that decodes the tag under conflict after removing the perceived-role directions. The nearest work: Zeng (separate conflict-decision subspaces in Llama), Balp-Straffon et al. (the conflict outcome is decodable even when the model loses it, which is H2's shape), and the LessWrong steering test. In the comments on [the authors' LessWrong post](<https://www.lesswrong.com/posts/d8xDGzCEYE639qqEv/a-mechanistic-explanation-of-prompt-injection-and-why-you>), one reader proposes ablating the channel direction against the style direction to see which drives compliance. That is the idea behind E1 and E3, floated as a comment, not tested. The search was a handful of queries and couldn't list the papers citing Ye et al., so this is not a novelty claim.
 
 ### "Why gpt-oss-20b?"
 
