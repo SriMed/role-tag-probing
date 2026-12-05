@@ -1,10 +1,10 @@
 """Exploratory: does the Stage 0 perceived-role probe's own-role score fade with distance from the role tag?
 
-Asked by the advisor (2026-12-04): without the filler control, could the probe be reading proximity to the
-tag rather than the tag? Training can't reward proximity (every role's content sits at the same distance
-from its own tag), but the tag's signal could still fade with distance. This rescores the saved per-token
-probabilities of run 2's 11 conversations on CPU; nothing is re-extracted. Chosen after seeing results, so
-exploratory, and it reuses the same 11 conversations as the run-3 CoTness figure.
+Without the filler control, could the probe be reading proximity to the tag rather than the tag? Training
+can't reward proximity, because every role's content sits at the same distance from its own tag, but the
+tag's signal could still fade with distance. This rescores, on CPU, the per-token probabilities that
+`stage0_diagnose_zs.py` saved for the 11 zero-shot conversations behind Stage 0's CoTness figure; nothing
+is re-extracted. The analysis was chosen after those results were known, so it is exploratory.
 
 Each conversation has one segment per role, and `token_in_seg_ix` is the distance from that segment's tag.
 Training content was exactly 1,024 tokens per role, so distances of 1,024 or more were never trained on.
