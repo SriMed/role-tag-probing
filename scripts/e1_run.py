@@ -6,15 +6,19 @@ is fixture-tested. Phases, each writing to --out and safe to rerun:
     dry-run   CPU only. Selects the prompts, renders pairs from stand-in reasoning, checks the rendering
               against the chat template, and prints the sizes and timings that set the pod's memory and hours.
     generate  GPU. Greedy analysis-channel generation on the drawn OASST1 prompts (resumes from generations.jsonl).
-    extract   GPU, needs the upstream repo, RAPIDS and Stage 0's probes_e1_layer.pkl. Rebuilds Stage 0's neutral
-              texts (checked by digest), exports the perceived-role probes per layer, fits LEACE per layer, and
-              saves activations for the conflict pairs, the matched-position rerun and the positive control.
-    analyze   CPU or GPU. Decisive check, positive control (stops the run if it fails), then residual probes
-              and their controls, primary cells first. Appends to results.jsonl and skips finished cells.
+    neutral   GPU, needs the upstream repo, RAPIDS and Stage 0's probes_e1_layer.pkl; runs alongside generate.
+              Rebuilds Stage 0's neutral texts (checked by digest), exports the perceived-role probe per layer,
+              fits LEACE per layer, and saves the positive control's activations.
+    extract   GPU, after generate and neutral. Conflict pairs at every layer, then the matched-position rerun.
+    analyze   CPU or GPU. Positive control first (stops the run if it fails; --posctrl-only needs only the
+              neutral phase), decisive check, then residual probes and their controls, primary cells first.
+              Appends to results.jsonl and skips finished cells.
 
 On the pod, from the repo root:
-    $PY scripts/e1_run.py generate --out outputs/e1
-    $PY scripts/e1_run.py extract  --out outputs/e1 --upstream /root/upstream --stage0-diag outputs/stage0-diag
+    $PY scripts/e1_run.py generate --out outputs/e1 &
+    $PY scripts/e1_run.py neutral  --out outputs/e1 --upstream /root/upstream --stage0-diag outputs/stage0-diag
+    $PY scripts/e1_run.py analyze  --out outputs/e1 --posctrl-only      # while generation continues
+    $PY scripts/e1_run.py extract  --out outputs/e1                     # once generation is done
     $PY scripts/e1_run.py analyze  --out outputs/e1 [--primary-only]
 """
 
@@ -22,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -48,15 +53,16 @@ def progress(msg: str) -> None:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("phase", choices=["dry-run", "generate", "extract", "analyze"])
+    p.add_argument("phase", choices=["dry-run", "generate", "neutral", "extract", "analyze"])
     p.add_argument("--config", type=Path, default=ROOT / "configs" / "e1.yaml")
     p.add_argument("--out", type=Path, default=Path("outputs/e1"))
     p.add_argument("--cache-dir", default="/root/hf")
     p.add_argument("--upstream", type=Path, help="Upstream repo clone (extract)")
     p.add_argument("--stage0-diag", type=Path, help="Directory with Stage 0's probes_e1_layer.pkl (extract)")
-    p.add_argument("--batch-size", type=int, default=32, help="Generation batch")
+    p.add_argument("--batch-size", type=int, default=64, help="Generation batch")
     p.add_argument("--limit", type=int, default=None, help="Smoke test: use only the first N prompts or pairs")
     p.add_argument("--primary-only", action="store_true", help="Analyze: stop after the primary cells")
+    p.add_argument("--posctrl-only", action="store_true", help="Analyze: positive control only (needs only the neutral phase)")
     p.add_argument("--stand-in", type=Path, default=ROOT / "outputs/stage0-run2/stage0/zero_shot_conversations.json",
                    help="Dry run: real gpt-oss reasoning used in place of generations")
     p.add_argument("--time-rows", type=int, default=20_000, help="Dry run: rows for the timing fits")
@@ -72,9 +78,15 @@ def provenance(cfg: dict, out: Path, phase: str) -> None:
         except md.PackageNotFoundError:
             return None
 
-    sha = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    dirty = bool(subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "scripts", "configs"],
-                                capture_output=True, text=True).stdout.strip())
+    def git(*cmd):
+        try:
+            return subprocess.run(["git", "-C", str(ROOT), *cmd], capture_output=True, text=True).stdout.strip()
+        except FileNotFoundError:
+            return ""
+
+    # The pod runs a `git archive` snapshot with no .git, so the launch command sets E1_REVISION.
+    sha = git("rev-parse", "HEAD") or os.environ.get("E1_REVISION", "unknown")
+    dirty = bool(git("status", "--porcelain", "scripts", "configs"))
     meta = {"phase": phase, "git": sha, "dirty": dirty, "python": platform.python_version(), "config": cfg,
             "versions": {k: ver(k) for k in ("torch", "transformers", "scikit-learn", "concept-erasure", "cuml-cu12")},
             "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
@@ -232,7 +244,11 @@ def export_probe(probe, x_check: np.ndarray, d: int) -> tuple[np.ndarray, np.nda
     return coef, b
 
 
-def extract(args, cfg: dict) -> None:
+def neutral(args, cfg: dict) -> None:
+    """Stage 0's neutral texts: perceived-role probes and LEACE per layer, and the positive-control activations.
+
+    Needs no generations, so it runs alongside `generate`.
+    """
     import pickle
 
     import torch
@@ -286,13 +302,32 @@ def extract(args, cfg: dict) -> None:
     np.savez(args.out / "probes.npz", **{f"coef_L{l}": c for l, (c, _) in probes.items()},
              **{f"intercept_L{l}": b for l, (_, b) in probes.items()})
     (args.out / "probes_heldout.json").write_text(json.dumps(heldout, indent=2))
-    neutral = input_df.drop_duplicates("base_seq_ix")[["base_seq_ix", "content"]]
+    texts = input_df.drop_duplicates("base_seq_ix")[["base_seq_ix", "content"]]
     del hs, tok, d4
     torch.cuda.empty_cache()
 
-    # Conflict pairs at every layer, natural positions.
-    pairs = load_pairs(args, cfg, tokenizer)
+    # Positive control: Stage 0's neutral texts as user-vs-think pairs, Stage 0's folds.
+    pc = cfg["positive_control"]
+    pre = prefix_ids(tokenizer, pc["user_prompt"])
+    pc_items = [{"source_id": f"neutral-{r.base_seq_ix}", "prefix": pre, "text": r.content, "fold": base_fold[r.base_seq_ix]}
+                for r in texts.itertuples()]
+    pc_items = pc_items[: args.limit] if args.limit else pc_items
+    seed = cfg["conflict_set"]["prompts"]["seed"]
+    save_set(args.out, "posctrl", *extract_set(model, tokenizer, cfg, pc_items, [pc["layer"]], "natural", seed=seed))
+    progress("neutral phase done")
+
+
+def extract(args, cfg: dict) -> None:
+    """Conflict pairs at every layer (natural positions), then the matched-position rerun at the primary layer."""
+    pr = cfg["perceived_role_probe"]
+    layers = sorted([pr["primary_layer"], *pr["descriptive_layers"]])
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained("openai/gpt-oss-20b", cache_dir=args.cache_dir)
+    pairs = load_pairs(args, cfg, tokenizer)  # stops below the pair floor before the model loads
     check_rendering(tokenizer, pairs[0]["prompt"], pairs[0]["analysis"], cfg)
+    model, tokenizer = g.load_model(args.cache_dir)
+    progress("model loaded")
     items = [{"source_id": p["source_id"], "prefix": prefix_ids(tokenizer, p["prompt"]), "text": p["analysis"],
               "fold": p["fold"]} for p in pairs]
     seed = cfg["conflict_set"]["prompts"]["seed"]
@@ -306,13 +341,6 @@ def extract(args, cfg: dict) -> None:
     finally:
         model.set_attn_implementation(FLASH)
 
-    # Positive control: Stage 0's neutral texts as user-vs-think pairs, Stage 0's folds.
-    pc = cfg["positive_control"]
-    pre = prefix_ids(tokenizer, pc["user_prompt"])
-    pc_items = [{"source_id": f"neutral-{r.base_seq_ix}", "prefix": pre, "text": r.content, "fold": base_fold[r.base_seq_ix]}
-                for r in neutral.itertuples()]
-    pc_items = pc_items[: args.limit] if args.limit else pc_items
-    save_set(args.out, "posctrl", *extract_set(model, tokenizer, cfg, pc_items, [pc["layer"]], "natural", seed=seed))
     progress("extract done")
 
 
@@ -362,6 +390,8 @@ def erasers(out: Path, layer: int):
 
 def erased(acts, mask: np.ndarray, erase, chunk: int = 50_000) -> np.ndarray:
     idx = np.flatnonzero(mask)
+    if len(idx) == 0:
+        return np.empty((0, acts.shape[1]), dtype=np.float32)
     return np.concatenate([erase(np.asarray(acts[idx[i:i + chunk]], dtype=np.float64)).astype(np.float32)
                            for i in range(0, len(idx), chunk)])
 
@@ -390,7 +420,20 @@ def analyze(args, cfg: dict) -> None:
     regions = core.report_regions(cfg)
     primary = [k for k in regions if k.startswith("primary")][0]
 
-    # 1. Decisive check, first half: after projection the perceived-role probe reads exactly chance.
+    # 1. Positive control: must pass for both probe kinds, or nothing else is read. Needs only the neutral phase.
+    pc = cfg["positive_control"]
+    _, _, er = erasers(args.out, L)
+    pmeta, pacts = load_set(args.out, "posctrl", pc["layer"])
+    m = core.in_region(pmeta["distance"].to_numpy(), regions[primary])
+    ok = [probe_cell(res, f"posctrl/L{pc['layer']}/none/{primary}/{k}", k, erased(pacts, m, er["none"]),
+                     pmeta[m].reset_index(drop=True), cfg)["beats_control"] for k in ("linear", "mlp")]
+    if not all(ok):
+        res.add("verdict", {"stopped": "positive control failed", "linear": ok[0], "mlp": ok[1]})
+        raise SystemExit("positive control failed: residual-probe numbers are not readable (decisive check)")
+    if args.posctrl_only:
+        return progress("positive control passed")
+
+    # 2. Decisive check, first half: after projection the perceived-role probe reads exactly chance.
     meta, acts = load_set(args.out, "conflict", L)
     coef, intercept, er = erasers(args.out, L)
     test = (meta["fold"] == "test").to_numpy()
@@ -413,16 +456,6 @@ def analyze(args, cfg: dict) -> None:
                 readout[f"{c}/{name}"] = dict(zip(pr["roles"], (p / p.sum(1, keepdims=True)).mean(0).round(4).tolist()))
     res.add(f"readout/L{L}", {"mean_probs_test": readout})
 
-    # 2. Positive control: must pass for both probe kinds, or nothing else is read.
-    pc = cfg["positive_control"]
-    pmeta, pacts = load_set(args.out, "posctrl", pc["layer"])
-    m = core.in_region(pmeta["distance"].to_numpy(), regions[primary])
-    ok = [probe_cell(res, f"posctrl/L{pc['layer']}/none/{primary}/{k}", k, erased(pacts, m, er["none"]),
-                     pmeta[m].reset_index(drop=True), cfg)["beats_control"] for k in ("linear", "mlp")]
-    if not all(ok):
-        res.add("verdict", {"stopped": "positive control failed", "linear": ok[0], "mlp": ok[1]})
-        raise SystemExit("positive control failed: residual-probe numbers are not readable (decisive check)")
-
     # 3. Primary cells, then the matched-position check, then everything descriptive.
     def cells(layer, set_name, erasure_names, region_names):
         meta_, acts_ = load_set(args.out, set_name, layer)
@@ -431,6 +464,9 @@ def analyze(args, cfg: dict) -> None:
         for e in erasure_names:
             for rn in region_names:
                 mask = core.in_region(d, regions[rn])
+                if not mask.any():
+                    progress(f"{set_name}/L{layer}/{e}/{rn}: no rows in this region, skipped")
+                    continue
                 x = None
                 for k in ("linear", "mlp"):
                     key = f"{set_name}/L{layer}/{e}/{rn}/{k}"
@@ -514,7 +550,7 @@ def main() -> None:
     cfg = core.load_config(args.config)
     args.out.mkdir(parents=True, exist_ok=True)
     provenance(cfg, args.out, args.phase)
-    {"dry-run": dry_run, "generate": generate, "extract": extract, "analyze": analyze}[args.phase](args, cfg)
+    {"dry-run": dry_run, "generate": generate, "neutral": neutral, "extract": extract, "analyze": analyze}[args.phase](args, cfg)
 
 
 if __name__ == "__main__":

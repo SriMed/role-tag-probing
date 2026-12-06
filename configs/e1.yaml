@@ -60,6 +60,7 @@ residual_probes:
     weight_decay_grid: [1.0e-4, 1.0e-3, 1.0e-2]
     early_stopping_on: dev
     max_epochs: 50
+    batch_size: 256                         # AdamW, lr 1e-3; dev picks weight decay and epoch
   refit_on: train_plus_dev
   score_on: test                            # once
 

@@ -69,3 +69,71 @@ def test_matched_positions_keep_the_text_attending_to_the_prefix(tiny):
     changed[0] = 200  # change only the first prefix token
     moved = run.forward_acts(tiny, _copy(changed, pos), rows, [1, 3])
     assert np.abs(moved - base).max() > 1e-3, "text no longer sees the prefix: the sequence was split at the repeat"
+
+
+def _write_set(out, name, layers, signal, n_sources, d, rng, n_tok=40):
+    import pandas as pd
+
+    sources = [f"{name}-{i}" for i in range(n_sources)]
+    folds = core.split_by_source(sources, CFG_SMALL, seed=0)
+    rows, acts = [], {l: [] for l in layers}
+    for s_ in sources:
+        dist = np.arange(120, 120 + n_tok)  # straddles N = 128
+        base = rng.normal(size=(n_tok, d))
+        for c in ("user", "think"):
+            rows.append(pd.DataFrame({"source_id": s_, "copy": c, "distance": dist, "fold": folds[s_]}))
+            for l in layers:
+                x = base + 0.3 * rng.normal(size=(n_tok, d))
+                if c == "think":
+                    x[:, 1] += signal  # copy signal off the probe's directions
+                acts[l].append(x.astype(np.float16))
+    run.save_set(out, name, pd.concat(rows, ignore_index=True), {l: np.concatenate(v) for l, v in acts.items()})
+
+
+CFG_SMALL = None
+
+
+def test_analyze_runs_end_to_end_on_synthetic_outputs(tmp_path):
+    import argparse
+    import json
+
+    global CFG_SMALL
+    cfg = core.load_config(Path(__file__).parents[1] / "configs" / "e1.yaml")
+    cfg["control"]["n_permutations"] = 2
+    cfg["bootstrap"]["n"] = 200
+    cfg["residual_probes"]["mlp"].update(max_epochs=25, weight_decay_grid=[1e-3], hidden=[64])
+    cfg["residual_probes"]["linear"]["C_grid"] = [1.0]
+    cfg["perceived_role_probe"]["descriptive_layers"] = [8]
+    CFG_SMALL = cfg
+    rng = np.random.default_rng(0)
+    d, layers = 8, [8, 16]
+    coef = np.zeros((4, d))
+    coef[np.arange(4), [0, 2, 3, 4]] = 1.0  # probe directions avoid feature 1, where the copy signal is
+    np.savez(tmp_path / "probes.npz", **{f"coef_L{l}": coef for l in layers},
+             **{f"intercept_L{l}": np.array([0.1, 0.2, 0.3, 0.4]) for l in layers})
+    for l in layers:
+        x, y = rng.normal(size=(2000, d)), rng.integers(0, 4, 2000)
+        x[np.arange(2000), [0, 2, 3, 4][0]] += y  # a role signal for LEACE to remove
+        torch.save(core.leace_eraser(x, y, 4).eraser, tmp_path / f"leace_L{l}.pt")
+    _write_set(tmp_path, "posctrl", [16], 2.5, 40, d, rng)
+    _write_set(tmp_path, "conflict", layers, 2.5, 40, d, rng)
+    _write_set(tmp_path, "matched", [16], 2.5, 40, d, rng)
+
+    args = argparse.Namespace(out=tmp_path, posctrl_only=False, primary_only=False)
+    run.analyze(args, cfg)
+    res = [json.loads(line) for line in (tmp_path / "results.jsonl").open()]
+    keys = {r["key"] for r in res}
+    assert "posctrl/L16/none/primary (>=128)/linear" in keys
+    assert "decisive/projection_logit_shift/L16" in keys
+    assert "conflict/L16/projection/primary (>=128)/mlp" in keys
+    assert "matched/L16/leace/primary (>=128)/linear" in keys
+    assert "conflict/L8/none/0-31/linear" not in keys  # no rows at distance < 120: region skipped, not crashed
+    by = {r["key"]: r for r in res}
+    assert by["decisive/projection_logit_shift/L16"]["passes"]
+    assert by["conflict/L16/projection/primary (>=128)/linear"]["beats_control"]  # signal sits off the probe span
+
+    n_before = len(res)
+    run.analyze(args, cfg)  # rerun resumes: probe cells aren't refit
+    res2 = [json.loads(line) for line in (tmp_path / "results.jsonl").open()]
+    assert sum(r["key"].count("/linear") + r["key"].count("/mlp") for r in res2) == \
+        sum(r["key"].count("/linear") + r["key"].count("/mlp") for r in res[:n_before])

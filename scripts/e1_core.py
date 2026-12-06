@@ -323,7 +323,7 @@ def _mlp_train(x, y, weight_decay: float, epochs: int, mcfg: dict, seed: int, x_
     dev_acc = []
     for _ in range(epochs):
         net.train()
-        for idx in torch.randperm(len(xt), generator=gen).to(device).split(256):
+        for idx in torch.randperm(len(xt), generator=gen).to(device).split(mcfg.get("batch_size", 256)):
             opt.zero_grad()
             torch.nn.functional.cross_entropy(net(xt[idx]), yt[idx]).backward()
             opt.step()
