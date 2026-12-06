@@ -28,3 +28,7 @@ The protocol fixed E1's question and its controls, but not how to build the conf
 - ADR 0002's decision 3 said residual probes "may still be read per layer" while projection used only the layer-16 probe. That doesn't work: erasing layer-16 directions leaves other layers untouched. Decision 5 here replaces it.
 - The protocol's E1 run instructions point to this ADR and the config.
 - The choices are held as variables so they can be varied later (for example N = 32, other layers, or a different MLP size), as labelled exploratory analysis.
+
+## Deviations
+
+- **Decisive check computed in float64 (2026-12-06).** Decision 6 makes the first half of the decisive check a code test: after projection, the perceived-role probe's logits must equal its intercepts. The pipeline stops if any shift is 1e-6 or more. As first written, the check read the projected activations after they were stored as float32. On the first run that left a shift of 1.12e-06, which is float32 rounding: the bound for those rows is 1.6e-05. The same rows give 1.5e-13 in float64, and the probe predicts its top intercept on every one. The check now measures the float64 projection, with the 1e-6 tolerance unchanged. This changes how the check is computed, not what it tests or any value in the config. A test still fails the check for an eraser that leaves the probe's directions in place. The change was made after the check stopped the run and before any residual probe was fit, so no E1 result informed it.
