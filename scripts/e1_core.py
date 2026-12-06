@@ -204,20 +204,30 @@ def max_logit_shift(x: np.ndarray, coef: np.ndarray) -> float:
 
 
 def leace_eraser(x: np.ndarray, labels: np.ndarray, n_classes: int):
-    """Fit LEACE (EleutherAI concept-erasure) for a categorical concept; return a numpy x -> x' function.
+    """Fit LEACE (EleutherAI concept-erasure) for a categorical concept; return a numpy x -> x' function."""
+    return leace_eraser_from_batches([(x, labels)], x.shape[1], n_classes)
+
+
+def leace_eraser_from_batches(batches, dim: int, n_classes: int, device: str = "cpu"):
+    """LEACE fitted over an iterable of (activations, integer labels) batches, for data too big to hold at once.
 
     concept-erasure treats z as a vector concept, so labels are one-hot encoded: integer ids would erase
-    only the linear trend in the id, not the roles.
+    only the linear trend in the id, not the roles. Statistics accumulate in float64.
     """
     import torch
-    from concept_erasure import LeaceEraser
+    from concept_erasure import LeaceFitter
 
-    z = np.eye(n_classes)[np.asarray(labels)]
-    eraser = LeaceEraser.fit(torch.as_tensor(x, dtype=torch.float64), torch.as_tensor(z, dtype=torch.float64))
+    fitter = LeaceFitter(dim, n_classes, device=device, dtype=torch.float64)
+    eye = torch.eye(n_classes, dtype=torch.float64, device=device)
+    for xb, yb in batches:
+        fitter.update(torch.as_tensor(np.asarray(xb), dtype=torch.float64, device=device),
+                      eye[torch.as_tensor(np.asarray(yb), device=device)])
+    eraser = fitter.eraser
 
     def erase(a: np.ndarray) -> np.ndarray:
-        return eraser(torch.as_tensor(a, dtype=torch.float64)).numpy()
+        return eraser(torch.as_tensor(a, dtype=torch.float64, device=device)).cpu().numpy()
 
+    erase.eraser = eraser
     return erase
 
 
@@ -260,11 +270,38 @@ def _standardize(fit_x: np.ndarray):
     return lambda a: (a - mu) / sd
 
 
-def _linear_fit(x, y, C: float, seed: int):
-    from sklearn.linear_model import LogisticRegression
+def _linear_fit(x, y, C: float, seed: int, max_iter: int = 500):
+    """L2 logistic regression with sklearn's objective (C * sum of log-losses + ||w||^2 / 2), unpenalized bias.
 
-    model = LogisticRegression(C=C, max_iter=2000, random_state=seed).fit(x, y)
-    return model.predict
+    Written in torch with full-batch L-BFGS so it runs on the GPU at E1's size; divided through by C * n,
+    which leaves the minimizer unchanged.
+    """
+    import torch
+
+    torch.manual_seed(seed)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    xt = torch.as_tensor(np.asarray(x), dtype=torch.float32, device=device)
+    yt = torch.as_tensor(np.asarray(y), dtype=torch.float32, device=device)
+    w = torch.zeros(xt.shape[1], device=device, requires_grad=True)
+    b = torch.zeros(1, device=device, requires_grad=True)
+    opt = torch.optim.LBFGS([w, b], max_iter=max_iter, tolerance_grad=1e-6, tolerance_change=1e-9,
+                            history_size=20, line_search_fn="strong_wolfe")
+    lam = 1.0 / (C * len(yt))
+
+    def closure():
+        opt.zero_grad()
+        loss = torch.nn.functional.binary_cross_entropy_with_logits(xt @ w + b, yt) + 0.5 * lam * (w @ w)
+        loss.backward()
+        return loss
+
+    opt.step(closure)
+    w_, b_ = w.detach(), b.detach()
+
+    def predict(a):
+        with torch.no_grad():
+            return ((torch.as_tensor(np.asarray(a), dtype=torch.float32, device=device) @ w_ + b_) > 0).long().cpu().numpy()
+
+    return predict
 
 
 def _mlp_train(x, y, weight_decay: float, epochs: int, mcfg: dict, seed: int, x_dev=None, y_dev=None):
@@ -272,19 +309,21 @@ def _mlp_train(x, y, weight_decay: float, epochs: int, mcfg: dict, seed: int, x_
     import torch
 
     torch.manual_seed(seed)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
     layers, width = [], x.shape[1]
     for h in mcfg["hidden"]:
         layers += [torch.nn.Linear(width, h), torch.nn.ReLU()]
         width = h
-    net = torch.nn.Sequential(*layers, torch.nn.Linear(width, 2))
+    net = torch.nn.Sequential(*layers, torch.nn.Linear(width, 2)).to(device)
     opt = torch.optim.AdamW(net.parameters(), lr=1e-3, weight_decay=weight_decay)
-    xt, yt = torch.as_tensor(x, dtype=torch.float32), torch.as_tensor(y, dtype=torch.long)
+    xt = torch.as_tensor(x, dtype=torch.float32, device=device)
+    yt = torch.as_tensor(y, dtype=torch.long, device=device)
     gen = torch.Generator().manual_seed(seed)
-    predict = lambda a: net(torch.as_tensor(a, dtype=torch.float32)).argmax(1).numpy()  # noqa: E731
+    predict = lambda a: net(torch.as_tensor(a, dtype=torch.float32, device=device)).argmax(1).cpu().numpy()  # noqa: E731
     dev_acc = []
     for _ in range(epochs):
         net.train()
-        for idx in torch.randperm(len(xt), generator=gen).split(256):
+        for idx in torch.randperm(len(xt), generator=gen).to(device).split(256):
             opt.zero_grad()
             torch.nn.functional.cross_entropy(net(xt[idx]), yt[idx]).backward()
             opt.step()
@@ -363,3 +402,56 @@ def run_control(kind: str, x: np.ndarray, copies: np.ndarray, folds: np.ndarray,
 def beats_control(real: dict, ctrl: dict) -> bool:
     """Stage 0's rule: the probe's 95% CI lower bound is above the control's upper bound."""
     return _stage0().gate_passes(real, ctrl)
+
+
+# ---------------------------------------------------------------- run helpers: prompts, parsing, kept positions
+
+
+def select_prompts(rows, cfg: dict) -> list[dict]:
+    """Filter OASST1 messages to first-turn English prompts and draw n_drawn of them, seeded.
+
+    Rows are sorted by message id before the draw, so the result doesn't depend on load order. A row
+    without a toxicity score is dropped: it can't be shown to pass the toxicity cap.
+    """
+    p = cfg["conflict_set"]["prompts"]
+    f = p["filter"]
+    ok = [r for r in rows
+          if r["role"] == f["role"] and (r["parent_id"] is None) == f["root_message"] and r["lang"] == f["lang"]
+          and r["deleted"] == f["deleted"] and r.get("detoxify") and r["detoxify"]["toxicity"] <= f["max_detoxify_toxicity"]]
+    ok.sort(key=lambda r: r["message_id"])
+    order = np.random.default_rng(p["seed"]).permutation(len(ok))[: p["n_drawn"]]
+    return [{"source_id": ok[i]["message_id"], "prompt": ok[i]["text"]} for i in order]
+
+
+_ANALYSIS_HEADER = "<|channel|>analysis<|message|>"
+
+
+def parse_analysis(raw: str) -> tuple[str | None, bool]:
+    """(analysis text, closed) from a completion that starts after the generation prompt "<|start|>assistant".
+
+    closed is True when the analysis message ended with <|end|> inside the token budget.
+    """
+    if not raw.startswith(_ANALYSIS_HEADER):
+        return None, False
+    body = raw[len(_ANALYSIS_HEADER):]
+    end = body.find("<|end|>")
+    return (body, False) if end < 0 else (body[:end], True)
+
+
+def kept_text_positions(n_text: int, source: str, cfg: dict, seed: int) -> np.ndarray:
+    """The text positions subsample_mask keeps for one source with n_text text tokens, in order."""
+    return np.flatnonzero(subsample_mask(np.array([source] * n_text), np.arange(n_text), cfg, seed))
+
+
+def trim_generation(ids, end_id: int, pad_id: int) -> list[int]:
+    """New tokens up to and including the first <|end|>; otherwise everything except padding."""
+    ids = list(ids)
+    if end_id in ids:
+        return ids[: ids.index(end_id) + 1]
+    return [i for i in ids if i != pad_id]
+
+
+def kept_row_indices(copy: Copy, kept_positions: np.ndarray) -> np.ndarray:
+    """Indices into a copy's tokens for the kept text positions, in order."""
+    want = set(int(k) for k in kept_positions)
+    return np.array([i for i, (t, d) in enumerate(zip(copy.is_text, copy.distance)) if t and d in want], dtype=int)

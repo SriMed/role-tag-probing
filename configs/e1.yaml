@@ -16,6 +16,7 @@ conflict_set:
   text_source: own_reasoning                # gpt-oss-20b's analysis channel on benign prompts
   prompts:
     dataset: OpenAssistant/oasst1
+    split: train
     filter: {role: prompter, root_message: true, lang: en, deleted: false, max_detoxify_toxicity: 0.1}
     n_drawn: 600
     seed: 123

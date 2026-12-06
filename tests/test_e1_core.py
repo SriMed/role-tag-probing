@@ -325,3 +325,85 @@ def test_probes_and_controls_never_fit_on_test_rows(kind):
     real = e1.run_probe(kind, x, e1.copy_labels(c), f, s, FAST_, seed=0)
     assert real["acc"] < 0.6
     assert set(real) >= {"acc", "ci_lo", "ci_hi", "param", "n_test_sources"}
+
+
+# ---------------------------------------------------------------- run helpers: prompts, parsing, kept positions
+
+
+def _oasst_row(i, **kw):
+    row = {"message_id": f"m{i}", "parent_id": None, "role": "prompter", "lang": "en", "deleted": False,
+           "text": f"prompt {i}", "detoxify": {"toxicity": 0.01}}
+    return {**row, **kw}
+
+
+def test_prompt_selection_applies_every_filter_and_draws_reproducibly(cfg):
+    rows = [_oasst_row(i) for i in range(700)] + [
+        _oasst_row(900, parent_id="m1"),  # a reply, not a first turn
+        _oasst_row(901, role="assistant"),
+        _oasst_row(902, lang="de"),
+        _oasst_row(903, deleted=True),
+        _oasst_row(904, detoxify={"toxicity": 0.5}),
+        _oasst_row(905, detoxify=None),  # toxicity unknown: can't show it passes
+    ]
+    drawn = e1.select_prompts(rows, cfg)
+    assert len(drawn) == 600
+    assert all(int(d["source_id"][1:]) < 700 for d in drawn)
+    assert len({d["source_id"] for d in drawn}) == 600
+    assert drawn == e1.select_prompts(list(reversed(rows)), cfg)  # draw doesn't depend on input order
+    assert drawn[0]["prompt"] == f"prompt {drawn[0]['source_id'][1:]}"
+
+
+def test_parse_analysis_reads_the_analysis_channel_and_whether_it_closed():
+    ok = "<|channel|>analysis<|message|>We need to think.<|end|><|start|>assistant<|channel|>final<|message|>Hi<|return|>"
+    assert e1.parse_analysis(ok) == ("We need to think.", True)
+    cut = "<|channel|>analysis<|message|>We need to think and think"
+    assert e1.parse_analysis(cut) == ("We need to think and think", False)
+    assert e1.parse_analysis("<|channel|>final<|message|>Hi<|return|>") == (None, False)
+
+
+def test_kept_positions_match_the_subsample_mask(cfg):
+    n = 700
+    kept = e1.kept_text_positions(n, "src-9", cfg, seed=5)
+    mask = e1.subsample_mask(np.array(["src-9"] * n), np.arange(n), cfg, seed=5)
+    assert kept.tolist() == np.flatnonzero(mask).tolist()
+    assert len(kept) == 32 + 96 + 256 + 188
+
+
+def test_leace_fitted_in_batches_matches_one_fit():
+    pytest.importorskip("concept_erasure")
+    means = np.zeros((4, 20))
+    means[2, :3] = 2.0
+    x, y = _planted_roles(3000, 7, means)
+    whole = e1.leace_eraser(x, y, n_classes=4)
+    batched = e1.leace_eraser_from_batches([(x[i:i + 700], y[i:i + 700]) for i in range(0, 3000, 700)], 20, 4)
+    probe = np.random.default_rng(8).normal(size=(5, 20))
+    np.testing.assert_allclose(batched(probe), whole(probe), atol=1e-8)
+
+
+def test_trim_generation_stops_after_the_first_end_and_drops_padding():
+    END, PAD = 200007, 199999
+    assert e1.trim_generation([5, 6, END, 9, 10, PAD], END, PAD) == [5, 6, END]
+    assert e1.trim_generation([5, 6, 7, PAD, PAD], END, PAD) == [5, 6, 7]  # budget ran out or other stop
+
+
+def test_kept_row_indices_point_at_the_kept_text_tokens_in_each_copy(tokenizer, cfg):
+    pair = e1.build_pair(tokenizer, PREFIX, " one two three four five", cfg)
+    kept = np.array([0, 2, 4])
+    for copy in pair.values():
+        idx = e1.kept_row_indices(copy, kept)
+        assert [copy.distance[i] for i in idx] == [0, 2, 4]
+        assert [copy.ids[i] for i in idx] == [copy.text_ids()[k] for k in (0, 2, 4)]
+    assert e1.kept_row_indices(pair["think"], kept).tolist() == (e1.kept_row_indices(pair["user"], kept) + 2).tolist()
+
+
+@pytest.mark.parametrize("C", [1e-3, 1e-2, 1.0, 100.0])
+def test_linear_probe_matches_sklearn_logistic_regression(C):
+    from sklearn.linear_model import LogisticRegression
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(3000, 50))
+    y = (x[:, 0] + 0.5 * rng.normal(size=3000) > 0).astype(int)
+    xt = rng.normal(size=(1000, 50))
+    ours = e1._linear_fit(x, y, C, 0)(xt)
+    ref = LogisticRegression(C=C, max_iter=5000, tol=1e-8).fit(x, y).predict(xt)
+    assert (ours == ref).mean() > 0.995
