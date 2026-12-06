@@ -152,6 +152,38 @@ def test_analyze_runs_end_to_end_on_synthetic_outputs(tmp_path):
     assert sum(1 for l in lines if '/linear"' in l or '/mlp"' in l) == n_cells
 
 
+def _dense_probe(tmp_path, scale=20.0):
+    """Probe rows not aligned with the axes, so float32 rounding of projected activations leaves a residue."""
+    rng = np.random.default_rng(1)
+    coef = scale * rng.normal(size=(4, 8))
+    p = dict(np.load(tmp_path / "probes.npz"))
+    p.update({k: coef for k in p if k.startswith("coef_")})
+    np.savez(tmp_path / "probes.npz", **p)
+    return coef
+
+
+def test_decisive_check_ignores_float32_rounding_of_the_projection(tmp_path):
+    cfg = _outputs(tmp_path)
+    coef = _dense_probe(tmp_path)
+    meta, acts = run.load_set(tmp_path, "conflict", 16)
+    erase = core.projection_eraser(coef)
+    as_float32 = erase(np.asarray(acts, dtype=np.float64)).astype(np.float32)
+    assert core.max_logit_shift(as_float32, coef) > 1e-6  # the fixture reproduces the pod's failure mode
+    run.analyze(_args(tmp_path, blocks="posctrl"), cfg)
+    run.analyze(_args(tmp_path, blocks="primary", kinds="linear"), cfg)
+    check = _results(tmp_path)["decisive/projection_logit_shift/L16"]
+    assert check["passes"] and check["max_shift_after"] < 1e-9
+
+
+def test_decisive_check_still_stops_an_eraser_that_leaves_the_directions(tmp_path, monkeypatch):
+    cfg = _outputs(tmp_path)
+    _dense_probe(tmp_path)
+    run.analyze(_args(tmp_path, blocks="posctrl"), cfg)
+    monkeypatch.setattr(core, "projection_eraser", lambda coef: (lambda x: np.asarray(x, dtype=np.float64)))
+    with pytest.raises(SystemExit, match="projection didn't remove"):
+        run.analyze(_args(tmp_path, blocks="primary", kinds="linear"), cfg)
+
+
 def test_blocks_and_kinds_select_what_runs(tmp_path):
     cfg = _outputs(tmp_path)
     run.analyze(_args(tmp_path, blocks="posctrl"), cfg)

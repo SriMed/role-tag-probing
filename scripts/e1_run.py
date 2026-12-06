@@ -467,8 +467,11 @@ def analyze(args, cfg: dict) -> None:
     meta, acts = load_set(args.out, "conflict", L)
     coef, intercept, er = erasers(args.out, L)
     test = (meta["fold"] == "test").to_numpy()
-    shift = core.max_logit_shift(erased(acts, test, er["projection"]), coef)
-    before = core.max_logit_shift(erased(acts, test, er["none"]), coef)
+    # Measured on the float64 projection: erased() stores float32, whose rounding alone leaves shifts near 1e-6.
+    x_test = np.asarray(acts[np.flatnonzero(test)], dtype=np.float64)
+    shift = core.max_logit_shift(er["projection"](x_test), coef)
+    before = core.max_logit_shift(x_test, coef)
+    del x_test
     res.add(f"decisive/projection_logit_shift/L{L}", {"max_shift_after": shift, "max_shift_before": before,
                                                        "passes": shift < 1e-6})
     progress(f"decisive check: max |logit - intercept| after projection {shift:.2e} (before {before:.1f})")
