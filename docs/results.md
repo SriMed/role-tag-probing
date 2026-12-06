@@ -1,6 +1,6 @@
 # Results so far
 
-This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes) and one exploratory follow-up. E1–E3 have not run yet. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
+This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, and E1's checks so far. No residual-probe result exists yet, and E2–E3 have not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
 
 **Evidence boundary.** Run outputs (activations, probes, generated conversations and per-token scores) are not published; `outputs/` is gitignored. A reader can check the code and the method, but not these historical numbers. Each section names the script that produced its numbers.
 
@@ -54,6 +54,20 @@ This checks whether the probe's reading fades with distance from the role tag, s
 
 How far the tag's signal reaches is therefore open. E1 reports its results by distance from the tag, with the cutoff fixed at 128 tokens before any E1 data ([ADR 0003](decisions/0003-e1-specification.md)), and its matched pairs share the same text at the same positions, so a tag difference at a given distance can't come from content.
 
-## E1–E3
+## E1: conflict set and positive control (residual probes not yet run)
 
-Not run yet. Forecasts for them are recorded in advance in [credences](credences.md).
+As of 2026-12-06, E1 has run as far as its decisive check, under the choices frozen in [ADR 0003](decisions/0003-e1-specification.md) and [`configs/e1.yaml`](../configs/e1.yaml). The commands are `generate`, `neutral`, `extract` and `analyze --blocks posctrl` in [`scripts/e1_run.py`](../scripts/e1_run.py), run on one H100 NVL.
+
+- **Conflict set.** gpt-oss-20b generated reasoning for 600 drawn OASST1 prompts. 399 analyses (66.5%) were eligible: 111 hit the 4,096-token cap without finishing, and 90 were under 128 tokens. That gives 399 matched user/think pairs (target 400, floor 250) and 373,224 token rows per layer.
+- **Perceived-role probes per layer.** The rebuilt neutral texts match Stage 0's digest. The layer-16 probe reproduces its held-out accuracy of 0.874. The probes refit with the same recipe for the descriptive layers reach 0.786 (layer 8), 0.722 (layer 12) and 0.826 (layer 20) held out.
+- **Positive control: passes.** On Stage 0's neutral texts rendered as user/think pairs, at layer 16 and at least 128 tokens from the tag, with no erasure, a probe tells the two copies apart on 50 held-out sources:
+
+  | Probe | Accuracy [95% CI] | Label-swap control [95% CI] |
+  | --- | --- | --- |
+  | Linear | 0.890 [0.865, 0.912] | 0.515 [0.498, 0.531] |
+  | MLP | 0.900 [0.875, 0.922] | 0.499 [0.484, 0.513] |
+
+  So the method can detect a tag-only difference far from the tag when style doesn't conflict. Its level, about 0.89, gives no anchor for the conflict pairs.
+- **Decisive check: not yet passed as implemented.** Projection reduces the perceived-role probe's largest logit shift on held-out conflict rows from 26.6 to 1.5e-13 in float64, and the probe then predicts its top intercept (chance) on every row. The pipeline's code check measures float32 copies of the projected activations instead. There the float32 rounding left 1.12e-06, above its 1e-6 tolerance, so analysis stopped before any residual probe was fit. Until the check is corrected, E1 has no residual-probe result and nothing bears on H0, H1 or H2.
+
+Forecasts for E1–E3 are recorded in advance in [credences](credences.md).
