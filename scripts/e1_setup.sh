@@ -9,7 +9,9 @@
 set -euo pipefail
 UPSTREAM_DIR="${UPSTREAM_DIR:-/root/upstream}"
 bash "$(dirname "$0")/stage0_setup.sh"
-PATH="$HOME/.local/bin:$PATH" uv pip install --python "$UPSTREAM_DIR/.venv/bin/python" "concept-erasure==0.2.4"
+# Keep uv's cache on the container disk: the pod's env points UV_CACHE_DIR at /workspace, which is a slow
+# network mount on some hosts (cost about 6 minutes on E1 rental 1).
+UV_CACHE_DIR=/root/.uv-cache PATH="$HOME/.local/bin:$PATH" uv pip install --python "$UPSTREAM_DIR/.venv/bin/python" "concept-erasure==0.2.4"
 "$UPSTREAM_DIR/.venv/bin/python" - <<'PY'
 import concept_erasure, cuml, datasets, sklearn, torch, transformers, yaml
 assert transformers.__version__ == "5.9.0", transformers.__version__
