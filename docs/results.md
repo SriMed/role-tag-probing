@@ -52,7 +52,7 @@ This checks whether the probe's reading fades with distance from the role tag, s
 - **Distance is confounded with content.** The long reasoning blocks are degenerate: one restates its final answer in answer-style prose over and over, and another loops on one sentence. The paper finds that style drives perceived role, so this fits a style effect as well as a fading tag. Tokens past 1,024 are also beyond the training length.
 - **Other layers differ.** The no-filler layer-8 probe fades less (0.76 → 0.64), layer 12 more (0.60 → 0.16), and layer 20 rises (0.49 → 0.76).
 
-How far the tag's signal reaches is therefore open. E1 reports its results by distance from the tag, with the cutoff frozen on a dev split, and its matched pairs share the same text at the same positions, so a tag difference at a given distance can't come from content.
+How far the tag's signal reaches is therefore open. E1 reports its results by distance from the tag, with the cutoff fixed at 128 tokens before any E1 data ([ADR 0003](decisions/0003-e1-specification.md)), and its matched pairs share the same text at the same positions, so a tag difference at a given distance can't come from content.
 
 ## E1–E3
 

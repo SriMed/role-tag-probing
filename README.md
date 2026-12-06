@@ -23,8 +23,8 @@ An interpretability study of prompt injection on gpt-oss-20b, advised by Julián
 - [Protocol](docs/protocol.md): hypotheses, experiments, gates and risks. It is the source of truth.
 - [FAQ](docs/faq.md): the same material explained from scratch.
 - [Results](docs/results.md): every measured result so far, with confidence intervals, evidence scope and the script behind each number.
-- Decision records: [ADR 0001](docs/decisions/0001-stage0-paper-recipe.md) covers how the reproduction recipe changed after each run. [ADR 0002](docs/decisions/0002-stage0-partial-result.md) covers why run 3 cleared Stage 0 and which probes the next experiment uses.
+- Decision records: [ADR 0001](docs/decisions/0001-stage0-paper-recipe.md) covers how the reproduction recipe changed after each run. [ADR 0002](docs/decisions/0002-stage0-partial-result.md) covers why run 3 cleared Stage 0 and which probes the next experiment uses. [ADR 0003](docs/decisions/0003-e1-specification.md) specifies E1: the conflict pairs, layers, distance cutoff and controls, with every value in [`configs/e1.yaml`](configs/e1.yaml).
 - [Gate script](scripts/stage0_gate.py) and its [tests](tests/test_stage0_gate.py): probe training, splits, controls and the pass/fail rule.
 - [Credences](docs/credences.md): forecasts made before each run, next to the outcomes.
 
-**Status (2026-12-03).** Run 3 cleared Stage 0, the probe reproduction. Next is E1, the core experiment: erase the probes' directions and test whether the role tag can still be decoded. The first step is specifying the matched conflict pairs. To rerun Stage 0, follow the [runbook](docs/stage0-runbook.md).
+**Status (2026-12-05).** Run 3 cleared Stage 0, the probe reproduction. E1, the core experiment, is specified and its forecasts are recorded: erase the probes' directions and test whether the role tag can still be decoded. Next is building its pipeline test-first. To rerun Stage 0, follow the [runbook](docs/stage0-runbook.md).

@@ -197,7 +197,7 @@ Not as a shortcut it learned in training. The worry here is whether the probe re
 
 **What distance can still do.** The tag's signal could still fade with distance, even if nothing in training rewarded proximity. An exploratory rescoring of the Stage 0 conversations ([results](results.md#cotness-by-distance-from-the-tag-exploratory)) finds that the model's reasoning tokens read as CoT up to about 500 tokens from the tag and then drift toward assistant, while assistant tokens hold their label at the same distances. So the probe isn't simply reading closeness to any tag. The fading is confounded with content, though: the long reasoning blocks in that sample are degenerate and answer-like, and the paper finds that style drives perceived role.
 
-The probe can't have learned proximity as a shortcut, but how far the CoT tag's signal reaches is open. E1 handles this by reporting results by distance from the tag, with the cutoff N frozen on the dev split. Both copies of a matched pair share the same text at the same positions, so in E1 a difference between tags at a given distance can't come from content.
+The probe can't have learned proximity as a shortcut, but how far the CoT tag's signal reaches is open. E1 handles this by reporting results by distance from the tag, with the cutoff fixed at N = 128 tokens before any E1 data ([ADR 0003](decisions/0003-e1-specification.md)). Both copies of a matched pair share the same text at the same positions, so in E1 a difference between tags at a given distance can't come from content.
 
 ### How can E1 tell perceived role from tag-only information?
 
@@ -303,7 +303,7 @@ The most important check: after the projection, the perceived-role probe must re
 | Incomplete erasure | Projecting out a few directions leaves some perceived-role signal, so the "residual" tag signal is just leftovers. | Confirm the perceived-role probe is at chance on held-out data after projection; switch to LEACE if it isn't. |
 | Free leakage | Tag tokens sit in the context, so nearby tokens trivially carry tag information. Template or position differences can leak the label too. | Matched pairs at identical positions; split by distance from the tag; random-label baseline; positive control. |
 | Train/test contamination | The same source text, or both halves of a pair, in train and test inflates accuracy. | Split by source text and keep pairs in the same fold. For E2, account for attempts that share a template. |
-| Choosing after seeing | Picking layers or cutoffs after seeing attack results. | Pick layers and the distance cutoff N on a dev split, freeze them, report on held-out data. Label later choices exploratory. |
+| Choosing after seeing | Picking layers or cutoffs after seeing attack results. | Fix layers and the distance cutoff N in advance (E1: layer 16, N = 128) or pick them on a dev split, then freeze them and report on held-out data. Label later choices exploratory. |
 | E2 confound | Destyling moves tag signal and CoTness together. | Analyze within each style condition; never use E2 to separate H1 from H2. |
 | Impure steering | The steering vector might carry style, or the perceived-role direction, which would lower attacks under every hypothesis. | Check cosine with the style direction; project out style and perceived-role directions; verify the tag signal rises downstream; several matched-norm random vectors; track benign accuracy. |
 | Linear-only null | Linear erasure can leave information only a nonlinear probe finds. In [Fel et al.](https://arxiv.org/abs/2611.07071), a refitted linear probe fell to 0.59 while a nonlinear probe stayed above 0.98. | Report both linear and MLP probes. Call H0 supported only if both are at control. |
@@ -493,7 +493,7 @@ It's the paper's main model, so its setup can be reused, and the paper says it s
 
 ### "Why middle layers?"
 
-The paper's probes are trained on mid-layer activations. Layers get chosen on a dev split and then frozen.
+The paper's probes are trained on mid-layer activations. Stage 0 chose layer 16 on its dev split, and E1 keeps it as the primary layer, with layers 8, 12 and 20 reported for comparison ([ADR 0003](decisions/0003-e1-specification.md)).
 
 ### "What happens if E1 finds nothing?"
 

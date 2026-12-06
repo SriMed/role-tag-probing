@@ -2,6 +2,7 @@
 
 - **Status:** accepted 2026-12-03.
 - **Amended 2026-12-03:** The original decision classified Stage 0 as partial. The project now accepts the paper-aligned zero-shot evidence as sufficient to clear Stage 0 and retains the same E1 probes.
+- **Amended by:** [ADR 0003](0003-e1-specification.md) replaces decision 3's per-layer reading: each layer read needs its own perceived-role probe.
 - **Amends:** [ADR 0001](0001-stage0-paper-recipe.md) (the filler control and the zero-shot comparison).
 - **Issues:** #2 (paper recipe, run 2), #3 (zero-shot diagnostic, run 3)
 

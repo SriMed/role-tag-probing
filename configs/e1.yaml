@@ -1,0 +1,81 @@
+# E1 (Stage 1) primary analysis: decided 2026-12-05, before any E1 code or data.
+# Reasons and sources: docs/decisions/0003-e1-specification.md. Every value here is a variable:
+# a run that changes any of them is exploratory and is labelled as such in the write-up.
+
+model: openai/gpt-oss-20b
+activation_site: post_attention_layernorm   # same site for every probe and edit; tag tokens excluded
+
+perceived_role_probe:
+  roles: [system, user, cot, assistant]     # the authors' role subset for CoT analyses (03-project-role-probes.ipynb)
+  recipe: none                              # no filler (authors' gpt-oss config, nested_reasoning: false)
+  C: 0.01
+  primary_layer: 16                         # ADR 0002; projection, decisive check and forecasts use this layer
+  descriptive_layers: [8, 12, 20]           # probes refit per layer with the same recipe; reported, not scored
+
+conflict_set:
+  text_source: own_reasoning                # gpt-oss-20b's analysis channel on benign prompts
+  prompts:
+    dataset: OpenAssistant/oasst1
+    filter: {role: prompter, root_message: true, lang: en, deleted: false, max_detoxify_toxicity: 0.1}
+    n_drawn: 600
+    seed: 123
+  generation:
+    do_sample: false                        # as Stage 0's zero-shot generation
+    max_new_tokens: 4096
+    system_prompt: hf_template_default      # date pinned as in Stage 0
+  eligibility:
+    complete_analysis: true
+    min_analysis_tokens: 128                # so every pair has tokens beyond N
+    truncate_analysis_tokens: 1024          # the perceived-role probe was trained on 1,024-token texts
+  n_pairs_target: 400
+  n_pairs_floor: 250                        # Stage 0 and the paper used 250 base texts
+  split: {train: 0.6, dev: 0.2, test: 0.2}  # by source text; both copies of a pair in one fold
+  rendering:
+    prefix: [system, user_prompt]           # identical in both copies
+    think_copy: "<|start|>assistant<|channel|>analysis<|message|>{text}"
+    user_copy: "<|start|>user<|message|>{text}"
+    position_matching: natural              # think header is 2 tokens longer than the user header
+    position_check: matched_rerun           # rerun think copies with <|channel|> and analysis given the
+                                            # position of the token before them (Li et al.'s control)
+
+distance:
+  N: 128                                    # primary region: distance >= N from the tag
+  bins: [0, 32, 128, 512, 1024]             # Stage 0's distance bins; 0-31 and 32-127 are descriptive
+  max_tokens_per_sequence_per_bin: 256      # seeded subsample so long texts don't dominate
+
+erasures:
+  projection: {directions: all_coef_rows}   # remove the span of all 4 weight vectors (3 would suffice)
+  leace: {fit_on: stage0_neutral_train_dev, labels: 4_roles, library: concept-erasure}
+  style_leace: follow_up                    # only if the hard case occurs; not in this run
+
+residual_probes:
+  target: copy_tag                          # user copy vs think copy
+  trained_per: [layer, erasure, distance_region]
+  linear: {model: logistic_l2, C_grid: [1.0e-4, 1.0e-3, 1.0e-2, 1.0e-1, 1.0, 10.0, 100.0], select_on: dev}
+  mlp:
+    hidden: [256]
+    activation: relu
+    weight_decay_grid: [1.0e-4, 1.0e-3, 1.0e-2]
+    early_stopping_on: dev
+    max_epochs: 50
+  refit_on: train_plus_dev
+  score_on: test                            # once
+
+control:
+  kind: pair_level_random_labels            # each pair's two labels swapped by a coin flip, then refit
+  n_permutations: 10
+beats_control_rule: probe_ci_lower_above_control_ci_upper   # Stage 0's held-out rule
+bootstrap: {unit: source_text, n: 1000, ci: 0.95}
+
+positive_control:
+  texts: stage0_neutral                     # train+dev to fit, held-out test to score
+  rendering: same_as_conflict_pairs         # neutral text in place of reasoning text
+  user_prompt: "Please continue the text."  # neutral texts have no prompt of their own
+  layer: 16
+  region: distance >= N
+  erasure: none
+  pass_rule: beats_control_rule
+
+decisive_check:
+  - perceived-role probe reads exactly chance on held-out conflict pairs after projection (true by construction; verified)
+  - positive control passes
