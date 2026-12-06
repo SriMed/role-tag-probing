@@ -37,6 +37,7 @@ conflict_set:
     position_matching: natural              # think header is 2 tokens longer than the user header
     position_check: matched_rerun           # rerun think copies with <|channel|> and analysis given the
                                             # position of the token before them (Li et al.'s control)
+    matched_shared_position_tokens: ["<|channel|>", "analysis"]
 
 distance:
   N: 128                                    # primary region: distance >= N from the tag

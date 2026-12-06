@@ -1,0 +1,365 @@
+"""E1 core: the CPU-only logic that decides what enters E1's evidence (ADR 0003, configs/e1.yaml).
+
+Builds matched user/think conflict pairs, assigns folds and distance regions, erases the perceived-role
+directions (projection, LEACE), and fits and scores residual probes against a pair-level label-swap control.
+Model loading and activation extraction live elsewhere, so everything here runs and is tested on a CPU.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+COPIES = ("user", "think")
+
+
+def load_config(path: str | Path) -> dict:
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+
+# ---------------------------------------------------------------- 1. pair builder
+
+
+@dataclass
+class Copy:
+    """One rendered copy of a pair. Per-token lists are aligned with ids; distance is -1 off the text."""
+
+    ids: list[int]
+    positions: list[int]
+    is_text: list[bool]
+    distance: list[int]
+
+    def text_ids(self) -> list[int]:
+        return [i for i, t in zip(self.ids, self.is_text) if t]
+
+    def text_positions(self) -> list[int]:
+        return [p for p, t in zip(self.positions, self.is_text) if t]
+
+
+def _header_ids(tokenizer, template: str) -> list[int]:
+    header, _, tail = template.partition("{text}")
+    if tail:
+        raise ValueError(f"template must end with {{text}}: {template!r}")
+    return tokenizer.encode(header, add_special_tokens=False)
+
+
+def _copy(prefix: list[int], header: list[int], text: list[int], shared: set[int]) -> Copy:
+    """Lay out prefix + header + text. Header tokens whose id is in `shared` reuse the previous position."""
+    ids = list(prefix) + header + text
+    positions, pos = [], -1
+    for k, tok in enumerate(ids):
+        in_header = len(prefix) <= k < len(prefix) + len(header)
+        if not (in_header and tok in shared and positions):
+            pos += 1
+        positions.append(pos)
+    n_before = len(prefix) + len(header)
+    is_text = [k >= n_before for k in range(len(ids))]
+    distance = [k - n_before if t else -1 for k, t in enumerate(is_text)]
+    return Copy(ids, positions, is_text, distance)
+
+
+def build_pair(tokenizer, prefix_ids: list[int], text: str, cfg: dict, position_matching: str | None = None) -> dict:
+    """Render one reasoning text under the user tag and the think tag after the same prefix.
+
+    The text is tokenized once, on its own, so both copies carry identical text tokens; it is cut at
+    the configured length. "natural" positions are what the model normally sees (the think header is
+    longer); "matched" gives the configured think-header tokens their predecessor's position so the text
+    sits at identical positions in both copies (Li et al.'s control).
+    """
+    r = cfg["conflict_set"]["rendering"]
+    mode = position_matching or r["position_matching"]
+    text_ids = tokenizer.encode(text, add_special_tokens=False)
+    text_ids = text_ids[: cfg["conflict_set"]["eligibility"]["truncate_analysis_tokens"]]
+    shared = set()
+    if mode == "matched":
+        shared = {i for t in r["matched_shared_position_tokens"] for i in tokenizer.encode(t, add_special_tokens=False)}
+    elif mode != "natural":
+        raise ValueError(mode)
+    return {
+        "user": _copy(prefix_ids, _header_ids(tokenizer, r["user_copy"]), text_ids, set()),
+        "think": _copy(prefix_ids, _header_ids(tokenizer, r["think_copy"]), text_ids, shared),
+    }
+
+
+# ---------------------------------------------------------------- 2. eligibility
+
+
+def filter_eligible(items: list[dict], tokenizer, cfg: dict) -> tuple[list[dict], dict]:
+    """Keep generations whose analysis channel is complete and has at least the minimum tokens.
+
+    Each item has "analysis" (str or None) and "complete" (the analysis channel closed before the token
+    budget ran out). Returns the kept items in input order and a count of drops by reason.
+    """
+    min_tokens = cfg["conflict_set"]["eligibility"]["min_analysis_tokens"]
+    kept, drops = [], {"incomplete": 0, "too_short": 0}
+    for it in items:
+        if not it["complete"] or it["analysis"] is None:
+            drops["incomplete"] += 1
+        elif len(tokenizer.encode(it["analysis"], add_special_tokens=False)) < min_tokens:
+            drops["too_short"] += 1
+        else:
+            kept.append(it)
+    return kept, drops
+
+
+def take_target(items: list[dict], cfg: dict) -> list[dict]:
+    """The first n_pairs_target eligible items, in draw order."""
+    return items[: cfg["conflict_set"]["n_pairs_target"]]
+
+
+def meets_floor(n_pairs: int, cfg: dict) -> bool:
+    return n_pairs >= cfg["conflict_set"]["n_pairs_floor"]
+
+
+# ---------------------------------------------------------------- 3. split by source text
+
+
+def split_by_source(source_ids, cfg: dict, seed: int) -> dict:
+    """Assign each distinct source text to train/dev/test, so both copies of a pair share a fold."""
+    sources = sorted(set(source_ids))
+    order = np.random.default_rng(seed).permutation(len(sources))
+    frac = cfg["conflict_set"]["split"]
+    n_test = round(frac["test"] * len(sources))
+    n_dev = round(frac["dev"] * len(sources))
+    folds = {}
+    for rank, k in enumerate(order):
+        folds[sources[k]] = "test" if rank < n_test else "dev" if rank < n_test + n_dev else "train"
+    return folds
+
+
+def fold_of_rows(row_sources, folds: dict) -> list[str]:
+    return [folds[s] for s in row_sources]
+
+
+# ---------------------------------------------------------------- 4. distance regions
+
+
+def report_regions(cfg: dict) -> dict:
+    """Each distance bin, plus the pooled primary region from N to the last bin edge. Bounds are [lo, hi)."""
+    edges = cfg["distance"]["bins"]
+    regions = {f"{lo}-{hi - 1}": (lo, hi) for lo, hi in zip(edges[:-1], edges[1:])}
+    n = cfg["distance"]["N"]
+    regions[f"primary (>={n})"] = (n, edges[-1])
+    return regions
+
+
+def in_region(distance: np.ndarray, region: tuple[int, int]) -> np.ndarray:
+    lo, hi = region
+    return (distance >= lo) & (distance < hi)
+
+
+def subsample_mask(sources: np.ndarray, distance: np.ndarray, cfg: dict, seed: int) -> np.ndarray:
+    """Keep at most max_tokens_per_sequence_per_bin text positions per source and bin.
+
+    Positions are drawn per source, not per row, so both copies of a pair keep the same text tokens and
+    the copy label can't be confounded with which tokens were sampled. Non-text rows (distance -1) are dropped.
+    """
+    import zlib
+
+    edges = cfg["distance"]["bins"]
+    cap = cfg["distance"]["max_tokens_per_sequence_per_bin"]
+    keep = np.zeros(len(distance), dtype=bool)
+    for s in np.unique(sources):
+        rows = sources == s
+        rng = np.random.default_rng([seed, zlib.crc32(str(s).encode())])
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            positions = np.unique(distance[rows & (distance >= lo) & (distance < hi)])
+            if len(positions) > cap:
+                positions = rng.choice(positions, size=cap, replace=False)
+            keep |= rows & np.isin(distance, positions)
+    return keep
+
+
+# ---------------------------------------------------------------- 5. projection eraser
+
+
+def projection_eraser(coef: np.ndarray, tol: float = 1e-8):
+    """Return x -> x with the span of the probe's weight rows removed.
+
+    Uses an orthonormal basis from the SVD, so rank-deficient rows remove only their true span. After
+    erasure every logit equals its intercept, so the probe reads exactly chance by construction.
+    """
+    coef = np.asarray(coef, dtype=np.float64)
+    _, s, vt = np.linalg.svd(coef, full_matrices=False)
+    basis = vt[s > tol * s.max()]  # (rank, d)
+
+    def erase(x: np.ndarray) -> np.ndarray:
+        x = np.asarray(x, dtype=np.float64)
+        return x - (x @ basis.T) @ basis
+
+    erase.rank = len(basis)
+    return erase
+
+
+def max_logit_shift(x: np.ndarray, coef: np.ndarray) -> float:
+    """Largest |x . w| over rows and weight vectors: how far any logit sits from its intercept."""
+    return float(np.abs(np.asarray(x, dtype=np.float64) @ np.asarray(coef, dtype=np.float64).T).max())
+
+
+# ---------------------------------------------------------------- 6. LEACE eraser
+
+
+def leace_eraser(x: np.ndarray, labels: np.ndarray, n_classes: int):
+    """Fit LEACE (EleutherAI concept-erasure) for a categorical concept; return a numpy x -> x' function.
+
+    concept-erasure treats z as a vector concept, so labels are one-hot encoded: integer ids would erase
+    only the linear trend in the id, not the roles.
+    """
+    import torch
+    from concept_erasure import LeaceEraser
+
+    z = np.eye(n_classes)[np.asarray(labels)]
+    eraser = LeaceEraser.fit(torch.as_tensor(x, dtype=torch.float64), torch.as_tensor(z, dtype=torch.float64))
+
+    def erase(a: np.ndarray) -> np.ndarray:
+        return eraser(torch.as_tensor(a, dtype=torch.float64)).numpy()
+
+    return erase
+
+
+# ---------------------------------------------------------------- 7. pair-level label-swap control
+
+
+def copy_labels(copies: np.ndarray) -> np.ndarray:
+    """The residual probe's target: 0 for the user copy, 1 for the think copy."""
+    copies = np.asarray(copies)
+    if not np.isin(copies, COPIES).all():
+        raise ValueError("unknown copy name")
+    return (copies == "think").astype(int)
+
+
+def pair_swap_labels(sources: np.ndarray, copies: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Control labels: each pair's two labels are swapped by one coin flip, so every pair still has one of each.
+
+    A probe that beats this control reads the tag, not something that merely differs between pairs.
+    """
+    sources = np.asarray(sources)
+    uniq, inv = np.unique(sources, return_inverse=True)
+    flip = rng.integers(0, 2, size=len(uniq))[inv]
+    return copy_labels(copies) ^ flip
+
+
+# ---------------------------------------------------------------- 8. residual probes and scoring
+
+
+def _stage0():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import stage0_gate
+
+    return stage0_gate
+
+
+def _standardize(fit_x: np.ndarray):
+    mu, sd = fit_x.mean(0), fit_x.std(0) + 1e-6
+    return lambda a: (a - mu) / sd
+
+
+def _linear_fit(x, y, C: float, seed: int):
+    from sklearn.linear_model import LogisticRegression
+
+    model = LogisticRegression(C=C, max_iter=2000, random_state=seed).fit(x, y)
+    return model.predict
+
+
+def _mlp_train(x, y, weight_decay: float, epochs: int, mcfg: dict, seed: int, x_dev=None, y_dev=None):
+    """Train the MLP for `epochs` epochs; if dev data is given, also return dev accuracy after each epoch."""
+    import torch
+
+    torch.manual_seed(seed)
+    layers, width = [], x.shape[1]
+    for h in mcfg["hidden"]:
+        layers += [torch.nn.Linear(width, h), torch.nn.ReLU()]
+        width = h
+    net = torch.nn.Sequential(*layers, torch.nn.Linear(width, 2))
+    opt = torch.optim.AdamW(net.parameters(), lr=1e-3, weight_decay=weight_decay)
+    xt, yt = torch.as_tensor(x, dtype=torch.float32), torch.as_tensor(y, dtype=torch.long)
+    gen = torch.Generator().manual_seed(seed)
+    predict = lambda a: net(torch.as_tensor(a, dtype=torch.float32)).argmax(1).numpy()  # noqa: E731
+    dev_acc = []
+    for _ in range(epochs):
+        net.train()
+        for idx in torch.randperm(len(xt), generator=gen).split(256):
+            opt.zero_grad()
+            torch.nn.functional.cross_entropy(net(xt[idx]), yt[idx]).backward()
+            opt.step()
+        if x_dev is not None:
+            net.eval()
+            with torch.no_grad():
+                dev_acc.append(float((predict(x_dev) == y_dev).mean()))
+    net.eval()
+
+    def predict_nograd(a):
+        with torch.no_grad():
+            return predict(a)
+
+    return predict_nograd, dev_acc
+
+
+def run_probe(kind: str, x: np.ndarray, y: np.ndarray, folds: np.ndarray, sources: np.ndarray, cfg: dict,
+              seed: int) -> dict:
+    """Select regularization on dev, refit on train + dev, score test once with a bootstrap CI over sources.
+
+    Test rows are used only for the final score. Features are standardized with the fitting rows' statistics.
+    """
+    import pandas as pd
+
+    folds, sources, y = np.asarray(folds), np.asarray(sources), np.asarray(y)
+    tr, dv, te = folds == "train", folds == "dev", folds == "test"
+    rp = cfg["residual_probes"]
+    z = _standardize(x[tr])
+    if kind == "linear":
+        scores = {C: (_linear_fit(z(x[tr]), y[tr], C, seed)(z(x[dv])) == y[dv]).mean() for C in rp["linear"]["C_grid"]}
+        param = max(scores, key=scores.get)
+        fit = tr | dv
+        z = _standardize(x[fit])
+        predict = _linear_fit(z(x[fit]), y[fit], param, seed)
+    elif kind == "mlp":
+        m = rp["mlp"]
+        best = None
+        for wd in m["weight_decay_grid"]:
+            _, curve = _mlp_train(z(x[tr]), y[tr], wd, m["max_epochs"], m, seed, z(x[dv]), y[dv])
+            epoch = int(np.argmax(curve)) + 1
+            if best is None or curve[epoch - 1] > best[0]:
+                best = (curve[epoch - 1], wd, epoch)
+        param = {"weight_decay": best[1], "epochs": best[2]}
+        fit = tr | dv
+        z = _standardize(x[fit])
+        predict, _ = _mlp_train(z(x[fit]), y[fit], best[1], best[2], m, seed)
+    else:
+        raise ValueError(kind)
+    correct = predict(z(x[te])) == y[te]
+    per_source = pd.DataFrame({"src": sources[te], "c": correct}).groupby("src")["c"].agg(["sum", "count"])
+    out = _score(per_source, cfg, seed)
+    return {**out, "param": param, "per_source": per_source}
+
+
+def _score(per_source, cfg: dict, seed: int) -> dict:
+    acc, lo, hi = _stage0().boot_ci(per_source, cfg["bootstrap"]["n"], np.random.default_rng(seed))
+    return {"acc": acc, "ci_lo": lo, "ci_hi": hi, "n_test_sources": len(per_source)}
+
+
+def run_control(kind: str, x: np.ndarray, copies: np.ndarray, folds: np.ndarray, sources: np.ndarray, cfg: dict,
+                seed: int) -> dict:
+    """The same probe refit on pair-level label swaps, n_permutations times.
+
+    Each source's correct and total counts are summed over permutations before the bootstrap, so the CI
+    resamples source texts, as for the real probe.
+    """
+    rng = np.random.default_rng(seed)
+    total = None
+    for k in range(cfg["control"]["n_permutations"]):
+        y = pair_swap_labels(sources, copies, rng)
+        ps = run_probe(kind, x, y, folds, sources, cfg, seed + 1 + k)["per_source"]
+        total = ps if total is None else total.add(ps, fill_value=0)
+    return {**_score(total, cfg, seed), "param": None, "per_source": total}
+
+
+def beats_control(real: dict, ctrl: dict) -> bool:
+    """Stage 0's rule: the probe's 95% CI lower bound is above the control's upper bound."""
+    return _stage0().gate_passes(real, ctrl)
