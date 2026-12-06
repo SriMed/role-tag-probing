@@ -10,16 +10,17 @@ is fixture-tested. Phases, each writing to --out and safe to rerun:
               Rebuilds Stage 0's neutral texts (checked by digest), exports the perceived-role probe per layer,
               fits LEACE per layer, and saves the positive control's activations.
     extract   GPU, after generate and neutral. Conflict pairs at every layer, then the matched-position rerun.
-    analyze   CPU or GPU. Positive control first (stops the run if it fails; --posctrl-only needs only the
-              neutral phase), decisive check, then residual probes and their controls, primary cells first.
-              Appends to results.jsonl and skips finished cells.
+    analyze   CPU or GPU. --blocks picks posctrl, primary, matched, descriptive; --kinds picks linear, mlp.
+              The positive control needs only the neutral phase and must pass for both kinds before any residual
+              block runs; then the decisive check and the residual probes with their controls. Appends to
+              results.jsonl and skips finished cells, so a block can be split across machines.
 
 On the pod, from the repo root:
     $PY scripts/e1_run.py generate --out outputs/e1 &
     $PY scripts/e1_run.py neutral  --out outputs/e1 --upstream /root/upstream --stage0-diag outputs/stage0-diag
-    $PY scripts/e1_run.py analyze  --out outputs/e1 --posctrl-only      # while generation continues
+    $PY scripts/e1_run.py analyze  --out outputs/e1 --blocks posctrl    # while generation continues
     $PY scripts/e1_run.py extract  --out outputs/e1                     # once generation is done
-    $PY scripts/e1_run.py analyze  --out outputs/e1 [--primary-only]
+    $PY scripts/e1_run.py analyze  --out outputs/e1 --blocks primary
 """
 
 from __future__ import annotations
@@ -45,6 +46,8 @@ FLASH = "kernels-community/vllm-flash-attn3"  # Stage 0's attention kernel; prob
 STAGE0 = argparse.Namespace(n_samples=250, max_seqlen=1024, min_content_chars=5000, filler_min=32, filler_max=256,
                             batch_size=8, seed=123)  # Stage 0's text recipe, rebuilt and checked by digest
 _T0 = time.time()
+BLOCKS = ("posctrl", "primary", "matched", "descriptive")
+KINDS = ("linear", "mlp")
 
 
 def progress(msg: str) -> None:
@@ -61,8 +64,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--stage0-diag", type=Path, help="Directory with Stage 0's probes_e1_layer.pkl (extract)")
     p.add_argument("--batch-size", type=int, default=64, help="Generation batch")
     p.add_argument("--limit", type=int, default=None, help="Smoke test: use only the first N prompts or pairs")
-    p.add_argument("--primary-only", action="store_true", help="Analyze: stop after the primary cells")
-    p.add_argument("--posctrl-only", action="store_true", help="Analyze: positive control only (needs only the neutral phase)")
+    p.add_argument("--blocks", default=",".join(BLOCKS),
+                   help="Analyze: comma list of " + ", ".join(BLOCKS) + ". posctrl needs only the neutral phase")
+    p.add_argument("--kinds", default="linear,mlp", help="Analyze: residual probe kinds to fit (linear, mlp)")
     p.add_argument("--stand-in", type=Path, default=ROOT / "outputs/stage0-run2/stage0/zero_shot_conversations.json",
                    help="Dry run: real gpt-oss reasoning used in place of generations")
     p.add_argument("--time-rows", type=int, default=20_000, help="Dry run: rows for the timing fits")
@@ -414,26 +418,46 @@ def probe_cell(res: Results, key: str, kind: str, x, meta: pd.DataFrame, cfg: di
 
 
 def analyze(args, cfg: dict) -> None:
+    """Score the requested blocks with the requested probe kinds; finished cells are skipped.
+
+    Blocks: posctrl (positive control), primary (layer-16 conflict pairs, both erasures, beyond N),
+    matched (the same on the matched-position rerun), descriptive (every layer, erasure and region).
+    No residual block runs until the positive control has passed for both probe kinds.
+    """
+    blocks = [b for b in args.blocks.split(",") if b]
+    kinds = [k for k in args.kinds.split(",") if k]
+    if bad := set(blocks) - set(BLOCKS) | set(kinds) - set(KINDS):
+        raise SystemExit(f"unknown block or kind: {sorted(bad)}")
     pr = cfg["perceived_role_probe"]
     L = pr["primary_layer"]
     res = Results(args.out / "results.jsonl")
     regions = core.report_regions(cfg)
     primary = [k for k in regions if k.startswith("primary")][0]
-
-    # 1. Positive control: must pass for both probe kinds, or nothing else is read. Needs only the neutral phase.
     pc = cfg["positive_control"]
-    _, _, er = erasers(args.out, L)
-    pmeta, pacts = load_set(args.out, "posctrl", pc["layer"])
-    m = core.in_region(pmeta["distance"].to_numpy(), regions[primary])
-    ok = [probe_cell(res, f"posctrl/L{pc['layer']}/none/{primary}/{k}", k, erased(pacts, m, er["none"]),
-                     pmeta[m].reset_index(drop=True), cfg)["beats_control"] for k in ("linear", "mlp")]
-    if not all(ok):
-        res.add("verdict", {"stopped": "positive control failed", "linear": ok[0], "mlp": ok[1]})
-        raise SystemExit("positive control failed: residual-probe numbers are not readable (decisive check)")
-    if args.posctrl_only:
-        return progress("positive control passed")
+    pc_keys = {k: f"posctrl/L{pc['layer']}/none/{primary}/{k}" for k in KINDS}
 
-    # 2. Decisive check, first half: after projection the perceived-role probe reads exactly chance.
+    # Positive control: needs only the neutral phase.
+    if "posctrl" in blocks:
+        _, _, er = erasers(args.out, L)
+        pmeta, pacts = load_set(args.out, "posctrl", pc["layer"])
+        m = core.in_region(pmeta["distance"].to_numpy(), regions[primary])
+        x = None
+        for k in kinds:
+            if res.get(pc_keys[k]) is None and x is None:
+                x = erased(pacts, m, er["none"])
+            probe_cell(res, pc_keys[k], k, x, pmeta[m].reset_index(drop=True), cfg)
+    done = {k: res.get(pc_keys[k]) for k in KINDS}
+    if any(r is not None and not r["beats_control"] for r in done.values()):
+        res.add("verdict", {"stopped": "positive control failed",
+                            **{k: (r or {}).get("beats_control") for k, r in done.items()}})
+        raise SystemExit("positive control failed: residual-probe numbers are not readable (decisive check)")
+    residual = [b for b in blocks if b != "posctrl"]
+    if not residual:
+        return progress("positive control done")
+    if any(r is None for r in done.values()):
+        raise SystemExit("run the positive control for both probe kinds (--blocks posctrl) before residual blocks")
+
+    # Decisive check, first half: after projection the perceived-role probe reads exactly chance.
     meta, acts = load_set(args.out, "conflict", L)
     coef, intercept, er = erasers(args.out, L)
     test = (meta["fold"] == "test").to_numpy()
@@ -456,7 +480,6 @@ def analyze(args, cfg: dict) -> None:
                 readout[f"{c}/{name}"] = dict(zip(pr["roles"], (p / p.sum(1, keepdims=True)).mean(0).round(4).tolist()))
     res.add(f"readout/L{L}", {"mean_probs_test": readout})
 
-    # 3. Primary cells, then the matched-position check, then everything descriptive.
     def cells(layer, set_name, erasure_names, region_names):
         meta_, acts_ = load_set(args.out, set_name, layer)
         _, _, er_ = erasers(args.out, layer)
@@ -468,19 +491,20 @@ def analyze(args, cfg: dict) -> None:
                     progress(f"{set_name}/L{layer}/{e}/{rn}: no rows in this region, skipped")
                     continue
                 x = None
-                for k in ("linear", "mlp"):
+                for k in kinds:
                     key = f"{set_name}/L{layer}/{e}/{rn}/{k}"
                     if res.get(key) is None and x is None:
                         x = erased(acts_, mask, er_[e])
                     probe_cell(res, key, k, x, meta_[mask].reset_index(drop=True), cfg)
 
-    cells(L, "conflict", ["projection", "leace"], [primary])
-    if args.primary_only:
-        return progress("primary cells done")
-    cells(L, "matched", ["projection", "leace"], [primary])
-    for layer in [L, *pr["descriptive_layers"]]:
-        cells(layer, "conflict", ["none", "projection", "leace"], list(regions))
-    progress("analysis done")
+    if "primary" in blocks:
+        cells(L, "conflict", ["projection", "leace"], [primary])
+    if "matched" in blocks:
+        cells(L, "matched", ["projection", "leace"], [primary])
+    if "descriptive" in blocks:
+        for layer in [L, *pr["descriptive_layers"]]:
+            cells(layer, "conflict", ["none", "projection", "leace"], list(regions))
+    progress(f"analysis done: {', '.join(blocks)} with {', '.join(kinds)}")
 
 
 # ---------------------------------------------------------------- dry run (CPU)

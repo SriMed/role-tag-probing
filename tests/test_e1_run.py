@@ -93,18 +93,19 @@ def _write_set(out, name, layers, signal, n_sources, d, rng, n_tok=40):
 CFG_SMALL = None
 
 
-def test_analyze_runs_end_to_end_on_synthetic_outputs(tmp_path):
-    import argparse
-    import json
-
-    global CFG_SMALL
+def _small_cfg():
     cfg = core.load_config(Path(__file__).parents[1] / "configs" / "e1.yaml")
     cfg["control"]["n_permutations"] = 2
     cfg["bootstrap"]["n"] = 200
     cfg["residual_probes"]["mlp"].update(max_epochs=25, weight_decay_grid=[1e-3], hidden=[64])
     cfg["residual_probes"]["linear"]["C_grid"] = [1.0]
     cfg["perceived_role_probe"]["descriptive_layers"] = [8]
-    CFG_SMALL = cfg
+    return cfg
+
+
+def _outputs(tmp_path, posctrl_signal=2.5):
+    global CFG_SMALL
+    cfg = CFG_SMALL = _small_cfg()
     rng = np.random.default_rng(0)
     d, layers = 8, [8, 16]
     coef = np.zeros((4, d))
@@ -113,27 +114,70 @@ def test_analyze_runs_end_to_end_on_synthetic_outputs(tmp_path):
              **{f"intercept_L{l}": np.array([0.1, 0.2, 0.3, 0.4]) for l in layers})
     for l in layers:
         x, y = rng.normal(size=(2000, d)), rng.integers(0, 4, 2000)
-        x[np.arange(2000), [0, 2, 3, 4][0]] += y  # a role signal for LEACE to remove
+        x[:, 0] += y  # a role signal for LEACE to remove
         torch.save(core.leace_eraser(x, y, 4).eraser, tmp_path / f"leace_L{l}.pt")
-    _write_set(tmp_path, "posctrl", [16], 2.5, 40, d, rng)
+    _write_set(tmp_path, "posctrl", [16], posctrl_signal, 40, d, rng)
     _write_set(tmp_path, "conflict", layers, 2.5, 40, d, rng)
     _write_set(tmp_path, "matched", [16], 2.5, 40, d, rng)
+    return cfg
 
-    args = argparse.Namespace(out=tmp_path, posctrl_only=False, primary_only=False)
-    run.analyze(args, cfg)
-    res = [json.loads(line) for line in (tmp_path / "results.jsonl").open()]
-    keys = {r["key"] for r in res}
-    assert "posctrl/L16/none/primary (>=128)/linear" in keys
-    assert "decisive/projection_logit_shift/L16" in keys
-    assert "conflict/L16/projection/primary (>=128)/mlp" in keys
-    assert "matched/L16/leace/primary (>=128)/linear" in keys
-    assert "conflict/L8/none/0-31/linear" not in keys  # no rows at distance < 120: region skipped, not crashed
-    by = {r["key"]: r for r in res}
+
+def _args(tmp_path, blocks="posctrl,primary,matched,descriptive", kinds="linear,mlp"):
+    import argparse
+
+    return argparse.Namespace(out=tmp_path, blocks=blocks, kinds=kinds)
+
+
+def _results(tmp_path):
+    import json
+
+    return {json.loads(line)["key"]: json.loads(line) for line in (tmp_path / "results.jsonl").open()}
+
+
+def test_analyze_runs_end_to_end_on_synthetic_outputs(tmp_path):
+    cfg = _outputs(tmp_path)
+    run.analyze(_args(tmp_path), cfg)
+    by = _results(tmp_path)
+    assert "posctrl/L16/none/primary (>=128)/linear" in by
+    assert "conflict/L16/projection/primary (>=128)/mlp" in by
+    assert "matched/L16/leace/primary (>=128)/linear" in by
+    assert "conflict/L8/leace/512-1023/mlp" not in by  # no rows at distance >= 512: region skipped, not crashed
+    assert "conflict/L8/none/128-511/linear" in by
     assert by["decisive/projection_logit_shift/L16"]["passes"]
     assert by["conflict/L16/projection/primary (>=128)/linear"]["beats_control"]  # signal sits off the probe span
 
-    n_before = len(res)
-    run.analyze(args, cfg)  # rerun resumes: probe cells aren't refit
-    res2 = [json.loads(line) for line in (tmp_path / "results.jsonl").open()]
-    assert sum(r["key"].count("/linear") + r["key"].count("/mlp") for r in res2) == \
-        sum(r["key"].count("/linear") + r["key"].count("/mlp") for r in res[:n_before])
+    n_cells = sum(1 for k in by if k.endswith(("/linear", "/mlp")))
+    run.analyze(_args(tmp_path), cfg)  # rerun resumes: no cell is refit
+    lines = (tmp_path / "results.jsonl").read_text().splitlines()
+    assert sum(1 for l in lines if '/linear"' in l or '/mlp"' in l) == n_cells
+
+
+def test_blocks_and_kinds_select_what_runs(tmp_path):
+    cfg = _outputs(tmp_path)
+    run.analyze(_args(tmp_path, blocks="posctrl"), cfg)
+    run.analyze(_args(tmp_path, blocks="primary", kinds="linear"), cfg)
+    by = _results(tmp_path)
+    assert "conflict/L16/leace/primary (>=128)/linear" in by
+    assert "conflict/L16/leace/primary (>=128)/mlp" not in by
+    assert not any(k.startswith("matched/") or "/L8/" in k for k in by)
+    run.analyze(_args(tmp_path, blocks="primary", kinds="mlp"), cfg)
+    assert "conflict/L16/leace/primary (>=128)/mlp" in _results(tmp_path)
+
+
+def test_residual_blocks_wait_for_both_positive_controls(tmp_path):
+    cfg = _outputs(tmp_path)
+    with pytest.raises(SystemExit, match="positive control"):
+        run.analyze(_args(tmp_path, blocks="primary"), cfg)  # never run
+    run.analyze(_args(tmp_path, blocks="posctrl", kinds="linear"), cfg)
+    with pytest.raises(SystemExit, match="positive control"):
+        run.analyze(_args(tmp_path, blocks="primary", kinds="linear"), cfg)  # MLP control still missing
+    assert not any(k.startswith("conflict/") for k in _results(tmp_path))
+
+
+def test_a_failed_positive_control_stops_every_later_block(tmp_path):
+    cfg = _outputs(tmp_path, posctrl_signal=0.0)  # copies identical: the control can't pass
+    with pytest.raises(SystemExit, match="positive control failed"):
+        run.analyze(_args(tmp_path), cfg)
+    with pytest.raises(SystemExit, match="positive control"):
+        run.analyze(_args(tmp_path, blocks="primary"), cfg)
+    assert not any(k.startswith("conflict/") for k in _results(tmp_path))
