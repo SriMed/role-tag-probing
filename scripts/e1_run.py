@@ -269,6 +269,12 @@ def neutral(args, cfg: dict) -> None:
         raise SystemExit(f"Stage 0 probe file doesn't match the config: layer {s0['layer']}, roles {s0['roles']}, C {s0['C']}")
     base_fold = {b: f for f, bases in s0["folds"].items() for b in bases}
 
+    # Import transformers fully before the text thread starts: datasets' pickler reads
+    # transformers.PreTrainedTokenizerBase, which a half-imported module lacks (crashed E1 rental 1).
+    import transformers
+    from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: F401
+    assert transformers.PreTrainedTokenizerBase
+
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(1) as pool:
         texts = pool.submit(g.load_raw_texts, 2 * STAGE0.n_samples, 2 * STAGE0.n_samples, STAGE0.seed,
