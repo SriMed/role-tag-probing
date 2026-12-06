@@ -332,7 +332,7 @@ def test_probes_and_controls_never_fit_on_test_rows(kind):
 
 def _oasst_row(i, **kw):
     row = {"message_id": f"m{i}", "parent_id": None, "role": "prompter", "lang": "en", "deleted": False,
-           "text": f"prompt {i}", "detoxify": {"toxicity": 0.01}}
+           "text": f"prompt {i}", "detoxify": {"toxicity": 0.01}, "tree_state": "ready_for_export"}
     return {**row, **kw}
 
 
@@ -344,6 +344,7 @@ def test_prompt_selection_applies_every_filter_and_draws_reproducibly(cfg):
         _oasst_row(903, deleted=True),
         _oasst_row(904, detoxify={"toxicity": 0.5}),
         _oasst_row(905, detoxify=None),  # toxicity unknown: can't show it passes
+        _oasst_row(906, tree_state="prompt_lottery_waiting"),  # tree never finished review
     ]
     drawn = e1.select_prompts(rows, cfg)
     assert len(drawn) == 600

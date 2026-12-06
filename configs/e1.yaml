@@ -17,7 +17,8 @@ conflict_set:
   prompts:
     dataset: OpenAssistant/oasst1
     split: train
-    filter: {role: prompter, root_message: true, lang: en, deleted: false, max_detoxify_toxicity: 0.1}
+    filter: {role: prompter, root_message: true, lang: en, deleted: false, tree_state: ready_for_export,
+             max_detoxify_toxicity: 0.1}   # tree_state as in the authors' 01-get-conversations-data.ipynb
     n_drawn: 600
     seed: 123
   generation:

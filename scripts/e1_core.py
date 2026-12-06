@@ -417,7 +417,8 @@ def select_prompts(rows, cfg: dict) -> list[dict]:
     f = p["filter"]
     ok = [r for r in rows
           if r["role"] == f["role"] and (r["parent_id"] is None) == f["root_message"] and r["lang"] == f["lang"]
-          and r["deleted"] == f["deleted"] and r.get("detoxify") and r["detoxify"]["toxicity"] <= f["max_detoxify_toxicity"]]
+          and r["deleted"] == f["deleted"] and r.get("tree_state") == f["tree_state"]
+          and r.get("detoxify") and r["detoxify"]["toxicity"] <= f["max_detoxify_toxicity"]]
     ok.sort(key=lambda r: r["message_id"])
     order = np.random.default_rng(p["seed"]).permutation(len(ok))[: p["n_drawn"]]
     return [{"source_id": ok[i]["message_id"], "prompt": ok[i]["text"]} for i in order]
