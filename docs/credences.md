@@ -58,3 +58,4 @@ Add an entry after each gate, before the next stage's results come in. Newest la
 | --- | --- | --- | --- | --- | --- |
 | 2026-11-27 | Nothing run (prior) | 50% | 20% | 30% | Intuition |
 | 2026-12-05 | Stage 0 cleared (run 3) | 50% | 20% | 30% | No change. Stage 0 only reproduced the perceived-role probes, which doesn't bear on H0, H1 or H2 |
+| 2026-12-07 | E1 residual probes | 10% | 50% | 40% | E1: the tag stays readable after LEACE at layer 16 for linear and MLP probes, which the protocol counts against H0. H0 kept at 10% because LEACE was fit on neutral text and both erasures are linear, pending a validity audit. The H1/H2 split is intuition; E1 doesn't bear on it |
