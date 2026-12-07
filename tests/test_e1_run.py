@@ -71,10 +71,10 @@ def test_matched_positions_keep_the_text_attending_to_the_prefix(tiny):
     assert np.abs(moved - base).max() > 1e-3, "text no longer sees the prefix: the sequence was split at the repeat"
 
 
-def _write_set(out, name, layers, signal, n_sources, d, rng, n_tok=40):
+def _write_set(out, name, layers, signal, n_sources, d, rng, n_tok=40, sources_from=None):
     import pandas as pd
 
-    sources = [f"{name}-{i}" for i in range(n_sources)]
+    sources = [f"{sources_from or name}-{i}" for i in range(n_sources)]
     folds = core.split_by_source(sources, CFG_SMALL, seed=0)
     rows, acts = [], {l: [] for l in layers}
     for s_ in sources:
@@ -103,7 +103,7 @@ def _small_cfg():
     return cfg
 
 
-def _outputs(tmp_path, posctrl_signal=2.5):
+def _outputs(tmp_path, posctrl_signal=2.5, same_date_signal=None):
     global CFG_SMALL
     cfg = CFG_SMALL = _small_cfg()
     rng = np.random.default_rng(0)
@@ -119,6 +119,9 @@ def _outputs(tmp_path, posctrl_signal=2.5):
     _write_set(tmp_path, "posctrl", [16], posctrl_signal, 40, d, rng)
     _write_set(tmp_path, "conflict", layers, 2.5, 40, d, rng)
     _write_set(tmp_path, "matched", [16], 2.5, 40, d, rng)
+    if same_date_signal is not None:
+        _write_set(tmp_path, "same_date", [16], same_date_signal, 40, d, rng, sources_from="conflict")
+        _write_set(tmp_path, "same_offset", [16], 0.0, 40, d, rng, sources_from="conflict")
     return cfg
 
 
@@ -213,3 +216,65 @@ def test_a_failed_positive_control_stops_every_later_block(tmp_path):
     with pytest.raises(SystemExit, match="positive control"):
         run.analyze(_args(tmp_path, blocks="primary"), cfg)
     assert not any(k.startswith("conflict/") for k in _results(tmp_path))
+
+
+def test_same_tag_block_scores_both_sets_and_compares_with_e1(tmp_path):
+    cfg = _outputs(tmp_path, same_date_signal=0.0)  # an inert token leaves no signal
+    run.analyze(_args(tmp_path, blocks="posctrl"), cfg)
+    run.analyze(_args(tmp_path, blocks="same_tag", kinds="linear"), cfg)
+    by = _results(tmp_path)
+    for e in ("none", "projection", "leace"):
+        assert f"same_date/L16/{e}/primary (>=128)/linear" in by
+    for e in ("none", "leace"):
+        assert f"same_offset/L16/{e}/primary (>=128)/linear" in by
+    assert "same_offset/L16/projection/primary (>=128)/linear" not in by
+    assert not by["same_date/L16/leace/primary (>=128)/linear"]["beats_control"]
+    cmp_ = by["same_tag/compare/L16/leace/linear"]
+    assert cmp_["ci_lo"] > 0  # E1's conflict signal beats the inert token's
+    assert cmp_["generic_fraction"] < 0.3
+    assert (tmp_path / "per_source").is_dir() and any((tmp_path / "per_source").iterdir())
+
+
+def test_same_tag_compare_includes_zero_when_the_inert_token_is_as_readable(tmp_path):
+    cfg = _outputs(tmp_path, same_date_signal=2.5)  # as strong as the conflict signal
+    run.analyze(_args(tmp_path, blocks="posctrl"), cfg)
+    run.analyze(_args(tmp_path, blocks="same_tag", kinds="linear"), cfg)
+    cmp_ = _results(tmp_path)["same_tag/compare/L16/leace/linear"]
+    assert cmp_["ci_lo"] <= 0 <= cmp_["ci_hi"] or abs(cmp_["diff"]) < 0.05
+
+
+def test_same_tag_block_waits_for_the_positive_control(tmp_path):
+    cfg = _outputs(tmp_path, same_date_signal=0.0)
+    with pytest.raises(SystemExit, match="positive control"):
+        run.analyze(_args(tmp_path, blocks="same_tag", kinds="linear"), cfg)
+
+
+def test_same_date_prefix_differs_from_e1s_in_exactly_one_token():
+    tok = pytest.importorskip("transformers").AutoTokenizer.from_pretrained("openai/gpt-oss-20b")
+    cfg = core.load_config(Path(__file__).parents[1] / "configs" / "e1.yaml")["audit_same_tag"]
+    a = run.prefix_ids(tok, "How do I grow basil?")
+    b = run.prefix_ids(tok, "How do I grow basil?", cfg["date_b"])
+    assert cfg["date_a"] == run.g.ZS_DATE and len(a) == len(b)
+    assert sum(x != y for x, y in zip(a, b)) == 1
+
+
+class _Tok:
+    """Minimal tokenizer for build_same_tag_pair on the tiny model: one id per character, below vocab 300."""
+
+    def encode(self, s, add_special_tokens=False):
+        return [ord(c) % 250 + 1 for c in s]
+
+
+def test_extract_set_with_same_tag_builder_on_a_tiny_model(tiny):
+    cfg = _small_cfg()
+    cfg["conflict_set"]["eligibility"]["truncate_analysis_tokens"] = 60
+    item = {"source_id": "s0", "prefix": [5, 6, 7], "prefix_b": [5, 9, 7], "text": "x" * 60, "fold": "test"}
+    same = run.extract_set(tiny, _Tok(), cfg, [item], [3], "same_date",
+                           build=lambda it: core.build_same_tag_pair(_Tok(), it["prefix"], it["prefix"], it["text"], cfg))
+    meta, acts = same
+    u, t = acts[3][meta["copy"].to_numpy() == "user"], acts[3][meta["copy"].to_numpy() == "think"]
+    np.testing.assert_array_equal(u, t)  # identical inputs: identical activations, so no probe can split them
+    meta, acts = run.extract_set(tiny, _Tok(), cfg, [item], [3], "same_date",
+                                 build=lambda it: core.build_same_tag_pair(_Tok(), it["prefix"], it["prefix_b"], it["text"], cfg))
+    u, t = acts[3][meta["copy"].to_numpy() == "user"], acts[3][meta["copy"].to_numpy() == "think"]
+    assert np.abs(u - t).max() > 1e-3  # one prefix token differs and full attention carries it to the text

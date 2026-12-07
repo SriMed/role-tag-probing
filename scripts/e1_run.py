@@ -46,7 +46,7 @@ FLASH = "kernels-community/vllm-flash-attn3"  # Stage 0's attention kernel; prob
 STAGE0 = argparse.Namespace(n_samples=250, max_seqlen=1024, min_content_chars=5000, filler_min=32, filler_max=256,
                             batch_size=8, seed=123)  # Stage 0's text recipe, rebuilt and checked by digest
 _T0 = time.time()
-BLOCKS = ("posctrl", "primary", "matched", "descriptive")
+BLOCKS = ("posctrl", "primary", "matched", "descriptive", "same_tag")
 KINDS = ("linear", "mlp")
 
 
@@ -64,6 +64,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--stage0-diag", type=Path, help="Directory with Stage 0's probes_e1_layer.pkl (extract)")
     p.add_argument("--batch-size", type=int, default=64, help="Generation batch")
     p.add_argument("--limit", type=int, default=None, help="Smoke test: use only the first N prompts or pairs")
+    p.add_argument("--sets", default="conflict,matched",
+                   help="Extract: comma list of conflict, matched, same_date, same_offset (the last two: issue #5)")
     p.add_argument("--blocks", default=",".join(BLOCKS),
                    help="Analyze: comma list of " + ", ".join(BLOCKS) + ". posctrl needs only the neutral phase")
     p.add_argument("--kinds", default="linear,mlp", help="Analyze: residual probe kinds to fit (linear, mlp)")
@@ -100,14 +102,14 @@ def provenance(cfg: dict, out: Path, phase: str) -> None:
 # ---------------------------------------------------------------- rendering shared by every phase
 
 
-def render_prefix(tokenizer, prompt: str) -> str:
+def render_prefix(tokenizer, prompt: str, date: str = g.ZS_DATE) -> str:
     """System and user turns as the chat template renders them, date pinned, ending in the user's <|end|>."""
     return g.pin_date(tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False,
-                                                    add_generation_prompt=False))
+                                                    add_generation_prompt=False), date)
 
 
-def prefix_ids(tokenizer, prompt: str) -> list[int]:
-    return tokenizer.encode(render_prefix(tokenizer, prompt), add_special_tokens=False)
+def prefix_ids(tokenizer, prompt: str, date: str = g.ZS_DATE) -> list[int]:
+    return tokenizer.encode(render_prefix(tokenizer, prompt, date), add_special_tokens=False)
 
 
 def check_rendering(tokenizer, prompt: str, text: str, cfg: dict) -> None:
@@ -208,11 +210,14 @@ def forward_acts(model, copy: core.Copy, rows: np.ndarray, layers: list[int]) ->
     return torch.stack([grabbed[l] for l in layers], 1).numpy()
 
 
-def extract_set(model, tokenizer, cfg, items, layers, mode: str, which=("user", "think"), seed: int = 0):
-    """Rows (source, copy, distance, fold) and activations per layer for a list of {source_id, prefix, text, fold}."""
+def extract_set(model, tokenizer, cfg, items, layers, mode: str, which=("user", "think"), seed: int = 0, build=None):
+    """Rows (source, copy, distance, fold) and activations per layer for a list of {source_id, prefix, text, fold}.
+
+    `build(item) -> pair` replaces the conflict pair builder (the same-tag sets use it); `mode` then only labels progress.
+    """
     meta, acts = [], {l: [] for l in layers}
     for k, it in enumerate(items):
-        pair = core.build_pair(tokenizer, it["prefix"], it["text"], cfg, position_matching=mode)
+        pair = build(it) if build else core.build_pair(tokenizer, it["prefix"], it["text"], cfg, position_matching=mode)
         kept = core.kept_text_positions(len(pair["user"].text_ids()), it["source_id"], cfg, seed)
         for c in which:
             rows = core.kept_row_indices(pair[c], kept)
@@ -341,15 +346,40 @@ def extract(args, cfg: dict) -> None:
     items = [{"source_id": p["source_id"], "prefix": prefix_ids(tokenizer, p["prompt"]), "text": p["analysis"],
               "fold": p["fold"]} for p in pairs]
     seed = cfg["conflict_set"]["prompts"]["seed"]
-    save_set(args.out, "conflict", *extract_set(model, tokenizer, cfg, items, layers, "natural", seed=seed))
+    sets = [x for x in args.sets.split(",") if x]
+    if bad := set(sets) - {"conflict", "matched", "same_date", "same_offset"}:
+        raise SystemExit(f"unknown set: {sorted(bad)}")
+    if "conflict" in sets:
+        save_set(args.out, "conflict", *extract_set(model, tokenizer, cfg, items, layers, "natural", seed=seed))
 
     # Matched-position check at the primary layer. Both copies run with eager attention so the only
     # difference between them is the header, not the attention kernel.
-    model.set_attn_implementation("eager")
-    try:
-        save_set(args.out, "matched", *extract_set(model, tokenizer, cfg, items, [pr["primary_layer"]], "matched", seed=seed))
-    finally:
-        model.set_attn_implementation(FLASH)
+    if "matched" in sets:
+        model.set_attn_implementation("eager")
+        try:
+            save_set(args.out, "matched",
+                     *extract_set(model, tokenizer, cfg, items, [pr["primary_layer"]], "matched", seed=seed))
+        finally:
+            model.set_attn_implementation(FLASH)
+
+    # Same-tag controls (issue #5, check 4): both copies carry the user tag.
+    st = cfg.get("audit_same_tag")
+    if "same_date" in sets:
+        if st["date_a"] != g.ZS_DATE:
+            raise SystemExit("audit_same_tag.date_a must be E1's pinned date")
+        dated = [{**it, "prefix_b": prefix_ids(tokenizer, p["prompt"], st["date_b"])} for it, p in zip(items, pairs)]
+        save_set(args.out, "same_date", *extract_set(
+            model, tokenizer, cfg, dated, [st["layer"]], "same_date", seed=seed,
+            build=lambda it: core.build_same_tag_pair(tokenizer, it["prefix"], it["prefix_b"], it["text"], cfg)))
+    if "same_offset" in sets:
+        model.set_attn_implementation("eager")  # non-contiguous positions: the kernel the matched set used
+        try:
+            save_set(args.out, "same_offset", *extract_set(
+                model, tokenizer, cfg, items, [st["layer"]], "same_offset", seed=seed,
+                build=lambda it: core.build_same_tag_pair(tokenizer, it["prefix"], it["prefix"], it["text"], cfg,
+                                                          text_offset=st["text_offset"])))
+        finally:
+            model.set_attn_implementation(FLASH)
 
     progress("extract done")
 
@@ -406,6 +436,23 @@ def erased(acts, mask: np.ndarray, erase, chunk: int = 50_000) -> np.ndarray:
                            for i in range(0, len(idx), chunk)])
 
 
+def _per_source_path(res: Results, key: str) -> Path:
+    safe = key.replace("/", "__").replace(" ", "_").replace(">=", "ge").replace("(", "").replace(")", "")
+    return res.path.parent / "per_source" / f"{safe}.csv"
+
+
+def save_per_source(res: Results, key: str, per_source: pd.DataFrame) -> None:
+    """Held-out correct/total counts per source for one real probe, for paired comparisons between sets."""
+    path = _per_source_path(res, key)
+    path.parent.mkdir(exist_ok=True)
+    per_source.to_csv(path)
+
+
+def load_per_source(res: Results, key: str):
+    path = _per_source_path(res, key)
+    return pd.read_csv(path, index_col=0, dtype={0: str}) if path.exists() else None
+
+
 def probe_cell(res: Results, key: str, kind: str, x, meta: pd.DataFrame, cfg: dict) -> dict:
     """Real probe and its label-swap control on one (layer, set, erasure, region) slice."""
     if (r := res.get(key)) is not None:
@@ -414,6 +461,7 @@ def probe_cell(res: Results, key: str, kind: str, x, meta: pd.DataFrame, cfg: di
     t = time.time()
     real = core.run_probe(kind, x, core.copy_labels(meta["copy"]), meta["fold"], meta["source_id"], cfg, seed)
     ctrl = core.run_control(kind, x, meta["copy"].to_numpy(), meta["fold"].to_numpy(), meta["source_id"].to_numpy(), cfg, seed)
+    save_per_source(res, key, real["per_source"])
     strip = lambda d: {k: v for k, v in d.items() if k != "per_source"}  # noqa: E731
     rec = res.add(key, {"kind": kind, "real": strip(real), "control": strip(ctrl),
                         "beats_control": core.beats_control(real, ctrl), "n_rows": len(meta),
@@ -421,6 +469,38 @@ def probe_cell(res: Results, key: str, kind: str, x, meta: pd.DataFrame, cfg: di
     progress(f"{key}: {real['acc']:.3f} [{real['ci_lo']:.3f}, {real['ci_hi']:.3f}] vs control "
              f"{ctrl['acc']:.3f} [{ctrl['ci_lo']:.3f}, {ctrl['ci_hi']:.3f}] -> {'BEATS' if rec['beats_control'] else 'no'}")
     return rec
+
+
+def compare_same_tag(res: Results, out: Path, cfg: dict, L: int, primary: str, region, kinds, meta, acts, er) -> None:
+    """E1 conflict accuracy minus the inert-token set's, paired over sources, per erasure and probe kind.
+
+    E1's cells were scored before per-source counts were saved, so its real probe is refit here when they are
+    missing (same seed and recipe; the label-swap control isn't needed for the difference).
+    """
+    seed = cfg["conflict_set"]["prompts"]["seed"]
+    mask = core.in_region(meta["distance"].to_numpy(), region)
+    m = meta[mask].reset_index(drop=True)
+    x = None
+    for e in ("none", "projection", "leace"):
+        for k in kinds:
+            ckey = f"same_tag/compare/L{L}/{e}/{k}"
+            if res.get(ckey) is not None:
+                continue
+            e1_key = f"conflict/L{L}/{e}/{primary}/{k}"
+            a = load_per_source(res, e1_key)
+            if a is None:
+                if x is None or x[0] != e:
+                    x = (e, erased(acts, mask, er[e]))
+                real = core.run_probe(k, x[1], core.copy_labels(m["copy"]), m["fold"], m["source_id"], cfg, seed)
+                save_per_source(res, e1_key, real["per_source"])
+                a = real["per_source"]
+            b = load_per_source(res, f"same_date/L{L}/{e}/{primary}/{k}")
+            d = core.paired_diff_ci(a, b, cfg, seed)
+            acc_a, acc_b = a["sum"].sum() / a["count"].sum(), b["sum"].sum() / b["count"].sum()
+            rec = res.add(ckey, {**d, "e1_acc": float(acc_a), "same_date_acc": float(acc_b),
+                                 "generic_fraction": float((acc_b - 0.5) / (acc_a - 0.5))})
+            progress(f"{ckey}: E1 {acc_a:.3f} - inert token {acc_b:.3f} = {rec['diff']:.3f} "
+                     f"[{rec['ci_lo']:.3f}, {rec['ci_hi']:.3f}]; generic fraction {rec['generic_fraction']:.2f}")
 
 
 def analyze(args, cfg: dict) -> None:
@@ -513,6 +593,10 @@ def analyze(args, cfg: dict) -> None:
     if "descriptive" in blocks:
         for layer in [L, *pr["descriptive_layers"]]:
             cells(layer, "conflict", ["none", "projection", "leace"], list(regions))
+    if "same_tag" in blocks:  # issue #5, check 4: same tag on both copies; only an inert token or the offset differs
+        cells(L, "same_date", ["none", "projection", "leace"], [primary])
+        cells(L, "same_offset", ["none", "leace"], [primary])
+        compare_same_tag(res, args.out, cfg, L, primary, regions[primary], kinds, meta, acts, er)
     progress(f"analysis done: {', '.join(blocks)} with {', '.join(kinds)}")
 
 

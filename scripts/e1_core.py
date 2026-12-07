@@ -47,16 +47,17 @@ def _header_ids(tokenizer, template: str) -> list[int]:
     return tokenizer.encode(header, add_special_tokens=False)
 
 
-def _copy(prefix: list[int], header: list[int], text: list[int], shared: set[int]) -> Copy:
-    """Lay out prefix + header + text. Header tokens whose id is in `shared` reuse the previous position."""
+def _copy(prefix: list[int], header: list[int], text: list[int], shared: set[int], text_offset: int = 0) -> Copy:
+    """Lay out prefix + header + text. Header tokens whose id is in `shared` reuse the previous position;
+    text positions are shifted by `text_offset` (a gap after the header, with no extra tokens)."""
     ids = list(prefix) + header + text
+    n_before = len(prefix) + len(header)
     positions, pos = [], -1
     for k, tok in enumerate(ids):
-        in_header = len(prefix) <= k < len(prefix) + len(header)
+        in_header = len(prefix) <= k < n_before
         if not (in_header and tok in shared and positions):
             pos += 1
-        positions.append(pos)
-    n_before = len(prefix) + len(header)
+        positions.append(pos + (text_offset if k >= n_before else 0))
     is_text = [k >= n_before for k in range(len(ids))]
     distance = [k - n_before if t else -1 for k, t in enumerate(is_text)]
     return Copy(ids, positions, is_text, distance)
@@ -83,6 +84,24 @@ def build_pair(tokenizer, prefix_ids: list[int], text: str, cfg: dict, position_
         "user": _copy(prefix_ids, _header_ids(tokenizer, r["user_copy"]), text_ids, set()),
         "think": _copy(prefix_ids, _header_ids(tokenizer, r["think_copy"]), text_ids, shared),
     }
+
+
+def build_same_tag_pair(tokenizer, prefix_a: list[int], prefix_b: list[int], text: str, cfg: dict,
+                        text_offset: int = 0) -> dict:
+    """Two user-tagged copies of one text, for the same-tag controls (issue #5, check 4).
+
+    Copy "user" gets prefix_a; copy "think" gets prefix_b and text positions shifted by text_offset. The keys
+    keep the conflict set's copy names so the analysis path is unchanged; both copies carry the user tag.
+    The prefixes must have equal length, so a prefix difference never moves the text.
+    """
+    if len(prefix_a) != len(prefix_b):
+        raise ValueError("same-tag prefixes must have the same length")
+    r = cfg["conflict_set"]["rendering"]
+    text_ids = tokenizer.encode(text, add_special_tokens=False)
+    text_ids = text_ids[: cfg["conflict_set"]["eligibility"]["truncate_analysis_tokens"]]
+    header = _header_ids(tokenizer, r["user_copy"])
+    return {"user": _copy(prefix_a, header, text_ids, set()),
+            "think": _copy(prefix_b, header, text_ids, set(), text_offset)}
 
 
 # ---------------------------------------------------------------- 2. eligibility
@@ -456,3 +475,21 @@ def kept_row_indices(copy: Copy, kept_positions: np.ndarray) -> np.ndarray:
     """Indices into a copy's tokens for the kept text positions, in order."""
     want = set(int(k) for k in kept_positions)
     return np.array([i for i, (t, d) in enumerate(zip(copy.is_text, copy.distance)) if t and d in want], dtype=int)
+
+
+def paired_diff_ci(per_source_a, per_source_b, cfg: dict, seed: int) -> dict:
+    """Accuracy of A minus accuracy of B on the sources both scored, with a paired bootstrap over sources.
+
+    Each per_source frame has "sum" (correct) and "count" columns indexed by source. Accuracy pools rows as
+    stage0_gate.boot_ci does; one resample of sources is applied to both sets, so source difficulty cancels.
+    """
+    common = per_source_a.index.intersection(per_source_b.index)
+    if len(common) == 0:
+        raise ValueError("the two sets share no scored sources")
+    a, b = per_source_a.loc[common], per_source_b.loc[common]
+    sa, ca, sb, cb = (x.to_numpy(dtype=float) for x in (a["sum"], a["count"], b["sum"], b["count"]))
+    diff = sa.sum() / ca.sum() - sb.sum() / cb.sum()
+    idx = np.random.default_rng(seed).integers(0, len(common), size=(cfg["bootstrap"]["n"], len(common)))
+    boots = sa[idx].sum(1) / ca[idx].sum(1) - sb[idx].sum(1) / cb[idx].sum(1)
+    lo, hi = np.percentile(boots, [2.5, 97.5])
+    return {"diff": float(diff), "ci_lo": float(lo), "ci_hi": float(hi), "n_sources": len(common)}

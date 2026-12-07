@@ -83,3 +83,12 @@ positive_control:
 decisive_check:
   - perceived-role probe reads exactly chance on held-out conflict pairs after projection (true by construction; verified)
   - positive control passes
+
+# Issue #5, check 4: same-tag controls. Exploratory, added 2026-12-07 after E1's results; both copies carry the
+# user tag. same_date: one inert system-prompt token differs (the pinned date). same_offset: text positions
+# shifted by text_offset with no extra tokens, run with eager attention on both copies.
+audit_same_tag:
+  layer: 16
+  date_a: "2026-12-02"                      # stage0_gate.ZS_DATE, E1's pinned date
+  date_b: "2026-12-03"
+  text_offset: 2                            # the think header's extra length in the natural rendering

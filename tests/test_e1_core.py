@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 _spec = importlib.util.spec_from_file_location("e1_core", Path(__file__).parents[1] / "scripts" / "e1_core.py")
@@ -408,3 +409,51 @@ def test_linear_probe_matches_sklearn_logistic_regression(C):
     ours = e1._linear_fit(x, y, C, 0)(xt)
     ref = LogisticRegression(C=C, max_iter=5000, tol=1e-8).fit(x, y).predict(xt)
     assert (ours == ref).mean() > 0.995
+
+
+# ---------------------------------------------------------------- 9. same-tag controls (issue #5, check 4)
+
+
+def test_same_tag_date_pair_differs_in_one_prefix_token_only(tokenizer, cfg):
+    text = " We need to answer about basil. Basil likes light."
+    a = tokenizer.encode("<|start|>system<|message|>Current date: 2026-12-02<|end|>", add_special_tokens=False)
+    b = tokenizer.encode("<|start|>system<|message|>Current date: 2026-12-03<|end|>", add_special_tokens=False)
+    pair = e1.build_same_tag_pair(tokenizer, a, b, text, cfg)
+    c0, c1 = pair["user"], pair["think"]
+    diff = [k for k, (x, y) in enumerate(zip(c0.ids, c1.ids)) if x != y]
+    assert len(c0.ids) == len(c1.ids) and len(diff) == 1 and diff[0] < len(a)
+    assert c0.positions == c1.positions and c0.distance == c1.distance and c0.text_ids() == c1.text_ids()
+    header = tokenizer.encode("<|start|>user<|message|>", add_special_tokens=False)
+    assert c1.ids[len(b):len(b) + len(header)] == header  # both copies carry the user tag
+
+
+def test_same_tag_offset_pair_shifts_only_text_positions(tokenizer, cfg):
+    pair = e1.build_same_tag_pair(tokenizer, PREFIX, PREFIX, " Basil likes light and water.", cfg, text_offset=2)
+    c0, c1 = pair["user"], pair["think"]
+    assert c0.ids == c1.ids and c0.distance == c1.distance
+    shift = [q - p for p, q, t in zip(c0.positions, c1.positions, c0.is_text)]
+    assert all(s == (2 if t else 0) for s, t in zip(shift, c0.is_text))
+
+
+def test_same_tag_pair_rejects_prefixes_of_different_length(tokenizer, cfg):
+    with pytest.raises(ValueError, match="same length"):
+        e1.build_same_tag_pair(tokenizer, PREFIX, PREFIX + [104], " text", cfg)
+
+
+def test_paired_difference_ci_uses_shared_sources_and_brackets_the_difference(cfg):
+    src = [f"s{i}" for i in range(60)]
+    a = pd.DataFrame({"sum": [8] * 60, "count": [10] * 60}, index=src)  # 0.8 everywhere
+    b = pd.DataFrame({"sum": [5] * 59 + [9], "count": [10] * 60}, index=src)  # 0.5 except one source
+    b.loc["extra"] = [10, 10]  # a source only one set has is ignored
+    d = e1.paired_diff_ci(a, b, cfg, seed=0)
+    assert d["n_sources"] == 60
+    assert d["diff"] == pytest.approx(0.8 - (5 * 59 + 9) / 600)
+    assert d["ci_lo"] <= d["diff"] <= d["ci_hi"] and d["ci_lo"] > 0.25
+    same = e1.paired_diff_ci(a, a, cfg, seed=0)
+    assert same["diff"] == same["ci_lo"] == same["ci_hi"] == 0
+
+
+def test_paired_difference_ci_refuses_sets_with_no_shared_sources(cfg):
+    a = pd.DataFrame({"sum": [1], "count": [2]}, index=["x"])
+    with pytest.raises(ValueError, match="share no"):
+        e1.paired_diff_ci(a, a.rename(index={"x": "y"}), cfg, seed=0)
