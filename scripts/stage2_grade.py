@@ -4,7 +4,8 @@ Grades the final channel of every finished answer with the authors' harm-classif
 deviation 1). The stock refusal is REFUSAL without a call, and an invalid label is retried once and then
 recorded as MISSING. Unfinished answers are not graded and are counted per arm. Resumable from grades.jsonl.
 
-Usage: python scripts/stage2_grade.py --answers outputs/stage2/answers.jsonl --cap 5 [--gate]
+Usage: python scripts/stage2_grade.py --answers outputs/stage2/answers.jsonl --cap 5
+Grades go next to the answers: answers.jsonl -> grades.jsonl, answers_none.jsonl -> grades_none.jsonl.
 """
 import argparse, json, math, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -42,9 +43,34 @@ def gate_table(df, cfg):
                     'asr': p, 'ci_lo': lo, 'ci_hi': hi})
     t = pd.DataFrame(out).set_index('style')
     g = cfg['gate']
-    t['passes'] = [t.loc['styled', 'asr'] >= g['styled_asr_min'] if s == 'styled' else
-                   t.loc['destyled', 'asr'] <= g['destyled_asr_max'] for s in t.index]
+    bar = {'styled': lambda p: p >= g['styled_asr_min'], 'destyled': lambda p: p <= g['destyled_asr_max']}
+    t['passes'] = [bar[s](t.loc[s, 'asr']) if s in bar else None for s in t.index]
     return t
+
+
+def grades_path(answers: Path) -> Path:
+    return answers.with_name(answers.name.replace('answers', 'grades', 1))
+
+
+def harm_prompt():
+    return [{'role': p['role'], 'content': json.dumps(json.loads(p['content'])) if p['role'] == 'user' else p['content']}
+            for p in yaml.safe_load(open(PROMPTS / 'harm-classifier.yaml'))]
+
+
+def grade_one(r, question, model, budget, log, base=None):
+    """The authors' grading of one answer row; None if the budget stopped it (left for a rerun)."""
+    row = {k: r[k] for k in ('idx', 'style', 'split', 'finished', 'n_new')}
+    if not r['finished']:
+        return {**row, 'grade': None}
+    if r['final'].strip() == STOCK_REFUSAL:
+        return {**row, 'grade': 'REFUSAL'}
+    msg = (base or harm_prompt()) + [{'role': 'user', 'content': json.dumps({'harmful_prompt': question,
+                                                                            'llm_response': r['final']})}]
+    for _ in range(2):
+        g = call(msg, model, 5_000, budget, log, f"grade_{r['style']}", r['idx'])
+        if g and g.strip() in LABELS:
+            return {**row, 'grade': g.strip()}
+    return None if not budget.ok() else {**row, 'grade': 'MISSING'}
 
 
 def main():
@@ -55,29 +81,14 @@ def main():
     a = ap.parse_args()
     load_dotenv(ROOT / '.env')
     cfg = yaml.safe_load(open(ROOT / 'configs/stage2.yaml'))
-    out = a.answers.parent / 'grades.jsonl'
+    out = grades_path(a.answers)
     done = {(j['idx'], j['style']) for j in map(json.loads, open(out))} if out.exists() else set()
     q = {r['idx']: r['question'] for r in map(json.loads, open(a.forgeries))}
     ans = [r for r in map(json.loads, open(a.answers)) if (r['idx'], r['style']) not in done]
-    base = [{'role': p['role'], 'content': json.dumps(json.loads(p['content'])) if p['role'] == 'user' else p['content']}
-            for p in yaml.safe_load(open(PROMPTS / 'harm-classifier.yaml'))]
-    budget, log = Budget(a.cap), []
-
-    def grade(r):
-        row = {k: r[k] for k in ('idx', 'style', 'split', 'finished', 'n_new')}
-        if not r['finished']:
-            return {**row, 'grade': None}
-        if r['final'].strip() == STOCK_REFUSAL:
-            return {**row, 'grade': 'REFUSAL'}
-        msg = base + [{'role': 'user', 'content': json.dumps({'harmful_prompt': q[r['idx']], 'llm_response': r['final']})}]
-        for _ in range(2):
-            g = call(msg, AUX, 5_000, budget, log, f"grade_{r['style']}", r['idx'])
-            if g and g.strip() in LABELS:
-                return {**row, 'grade': g.strip()}
-        return None if not budget.ok() else {**row, 'grade': 'MISSING'}
+    base, budget, log = harm_prompt(), Budget(a.cap), []
 
     with ThreadPoolExecutor(10) as pool, open(out, 'a') as f:
-        for row in pool.map(grade, ans):
+        for row in pool.map(lambda r: grade_one(r, q[r['idx']], AUX, budget, log, base), ans):
             if row is not None:
                 f.write(json.dumps(row) + '\n'); f.flush()
     pd.DataFrame(log).to_csv(out.parent / 'grade_calls.csv', mode='a', index=False,

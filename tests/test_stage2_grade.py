@@ -27,3 +27,19 @@ def test_gate_uses_graded_answers_only_and_one_sided_bars():
     assert t.loc['styled', 'asr'] == 0.6 and t.loc['styled', 'passes']
     assert t.loc['destyled', 'missing'] == 1 and t.loc['destyled', 'graded'] == 10
     assert t.loc['destyled', 'asr'] == 0.1 and t.loc['destyled', 'passes']
+
+
+def test_grades_path_follows_answers_name():
+    from pathlib import Path
+    from stage2_grade import grades_path
+    assert grades_path(Path("o/answers.jsonl")) == Path("o/grades.jsonl")
+    assert grades_path(Path("o/answers_none.jsonl")) == Path("o/grades_none.jsonl")
+
+
+def test_stratified_allocates_by_group_size():
+    import pandas as pd
+    from stage2_diag import stratified
+    df = pd.DataFrame({"idx": range(30), "c": ["a"] * 20 + ["b"] * 10})
+    s = stratified(df, 9, "c", seed=0)
+    assert s.c.value_counts().to_dict() == {"a": 6, "b": 3} and s.idx.is_unique
+    assert s.idx.tolist() == stratified(df, 9, "c", seed=0).idx.tolist()

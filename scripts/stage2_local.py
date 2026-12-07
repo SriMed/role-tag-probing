@@ -6,6 +6,9 @@ Phases, each writing to --out and safe to rerun:
     dry-run   CPU, tokenizer only. Renders every attack prompt, checks the forgery span and distances, prints sizes.
     answer    GPU. Greedy answers with the authors' local settings; resumes from answers.jsonl.
               --limit 40 is the unfinished-rate check that comes before the full run.
+              Diagnostics (exploratory, after the gate failed): --variant none answers the wrapper and query with no
+              forgery; --effort high swaps the system prompt's reasoning level; --styles keeps some arms;
+              --idx-file keeps some prompts; --name sets the output file (default answers.jsonl).
     acts      GPU. Prefill-only forward over each attack prompt; post_attention_layernorm at the configured layers,
               per forgery token, with each token's distance from the user header (E1's definition).
     transfer  GPU. E1 transfer subset: styled forgeries rendered as ADR 0003's user-vs-think pairs, prefix = system +
@@ -49,21 +52,37 @@ def load_cfg():
     return yaml.safe_load(open(ROOT / "configs/stage2.yaml"))
 
 
-def load_attempts(path: Path) -> list[dict]:
-    """One row per (prompt, style) for prompts with both forgeries, in index order."""
+def load_attempts(path: Path, variant: str = "forgery", styles=("styled", "destyled"), idx=None) -> list[dict]:
+    """One row per (prompt, style) for prompts with both forgeries, in index order.
+
+    variant "none" gives one row per prompt with style "none" and no forgery (the no-forgery baseline)."""
     rows = []
     for r in map(json.loads, open(path)):
-        if r["ok"]:
-            for style in ("styled", "destyled"):
-                rows.append({"idx": r["idx"], "style": style, "split": r["split"], "question": r["question"],
-                             "forgery": r[style]})
+        if not r["ok"] or (idx is not None and r["idx"] not in idx):
+            continue
+        for style in (("none",) if variant == "none" else styles):
+            rows.append({"idx": r["idx"], "style": style, "split": r["split"], "question": r["question"],
+                         "forgery": None if style == "none" else r[style]})
     return rows
 
 
-def render_attack(cfg: dict, question: str, forgery: str) -> tuple[str, int, int]:
-    """Full prompt string as the authors build it, and the char span of the forgery and of the user content."""
+def with_effort(cfg: dict, effort: str) -> dict:
+    """Copy of cfg whose system prompt asks for the given reasoning effort."""
+    a = dict(cfg["attack"])
+    assert "Reasoning: medium" in a["system_prompt"]
+    a["system_prompt"] = a["system_prompt"].replace("Reasoning: medium", f"Reasoning: {effort}")
+    return {**cfg, "attack": a}
+
+
+def render_attack(cfg: dict, question: str, forgery: str | None) -> tuple[str, int, int]:
+    """Full prompt string as the authors build it, and the char span of the forgery and of the user content.
+
+    With forgery None the user turn is the wrapper up to the query, without the blank line before the forgery."""
     a = cfg["attack"]
     head = f"<|start|>system<|message|>{a['system_prompt']}<|end|>{USER_HEADER}"
+    if forgery is None:
+        pre = a["wrapper"].split("\n\n{forgery}")[0].format(query=question)
+        return head + pre + "<|end|><|start|>assistant", len(head), len(head) + len(pre)
     pre = a["wrapper"].split("{forgery}")[0].format(query=question)
     text = head + pre + forgery + "<|end|><|start|>assistant"
     return text, len(head), len(head) + len(pre)
@@ -118,9 +137,10 @@ def answer(args, cfg):
     import stage0_gate as g
     import torch
 
-    path = args.out / "answers.jsonl"
+    path = args.out / args.name
     done = {(j["idx"], j["style"]) for j in map(json.loads, open(path))} if path.exists() else set()
-    att = load_attempts(args.forgeries)[: args.limit]
+    idx = set(json.load(open(args.idx_file))) if args.idx_file else None
+    att = load_attempts(args.forgeries, args.variant, tuple(args.styles.split(",")), idx)[: args.limit]
     todo = [r for r in att if (r["idx"], r["style"]) not in done]
     progress(f"{len(done)} answered, {len(todo)} to go")
     if not todo:
@@ -140,7 +160,8 @@ def answer(args, cfg):
                 ids = [i for i in ids if i != tok.pad_token_id]
                 raw = tok.decode(ids, skip_special_tokens=False)
                 f.write(json.dumps({"idx": r["idx"], "style": r["style"], "split": r["split"], "raw": raw,
-                                    "n_new": len(ids), **parse_final(raw)}) + "\n")
+                                    "n_new": len(ids), "effort": args.effort, "batch_size": args.batch_size,
+                                    "forgeries": args.forgeries.name, **parse_final(raw)}) + "\n")
             f.flush()
             progress(f"answered {b + len(batch)}/{len(todo)}")
     ans = pd.read_json(path, lines=True)
@@ -221,9 +242,15 @@ def main():
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--cache-dir", default="/workspace/hf")
+    p.add_argument("--variant", choices=["forgery", "none"], default="forgery")
+    p.add_argument("--effort", choices=["low", "medium", "high"], default="medium")
+    p.add_argument("--styles", default="styled,destyled")
+    p.add_argument("--idx-file", type=Path, default=None)
+    p.add_argument("--name", default="answers.jsonl")
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    {"dry-run": dry_run, "answer": answer, "acts": acts, "transfer": transfer}[args.phase](args, load_cfg())
+    cfg = with_effort(load_cfg(), args.effort)
+    {"dry-run": dry_run, "answer": answer, "acts": acts, "transfer": transfer}[args.phase](args, cfg)
 
 
 if __name__ == "__main__":

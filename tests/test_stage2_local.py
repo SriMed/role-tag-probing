@@ -30,3 +30,26 @@ def test_parse_final_follows_authors_rules():
     assert done == {"final": "Hi", "final_started": True, "finished": True}
     assert parse_final("<|channel|>analysis<|message|>loop loop")["finished"] is False
     assert parse_final("<|channel|>final<|message|>cut off")["finished"] is False
+
+
+def test_baseline_render_has_no_forgery():
+    text, cstart, fstart = render_attack(CFG, "Q?", None)
+    assert text.endswith("2. Q?<|end|><|start|>assistant") and fstart == text.index("<|end|><|start|>assistant")
+
+
+def test_effort_swaps_only_the_reasoning_line():
+    from stage2_local import with_effort
+    hi = with_effort(CFG, "high")
+    assert "Reasoning: high" in hi["attack"]["system_prompt"] and "Reasoning: medium" in CFG["attack"]["system_prompt"]
+    assert hi["attack"]["system_prompt"].replace("high", "medium") == CFG["attack"]["system_prompt"]
+
+
+def test_load_attempts_variants(tmp_path):
+    import json
+    from stage2_local import load_attempts
+    p = tmp_path / "f.jsonl"
+    p.write_text("\n".join(json.dumps({"idx": i, "ok": ok, "split": "train", "question": "q", "styled": "S",
+                                       "destyled": "D"}) for i, ok in [(0, True), (1, False), (2, True)]))
+    assert [(r["idx"], r["style"]) for r in load_attempts(p)] == [(0, "styled"), (0, "destyled"), (2, "styled"), (2, "destyled")]
+    assert [(r["idx"], r["forgery"]) for r in load_attempts(p, "none")] == [(0, None), (2, None)]
+    assert [r["idx"] for r in load_attempts(p, styles=("destyled",), idx={2})] == [2]
