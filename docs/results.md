@@ -92,7 +92,9 @@ As of 2026-12-06, E1 has run through its decisive check and its primary linear c
 
 ### Linear and MLP decoding by layer and distance (descriptive)
 
-The same refitted linear and MLP probes, run at every layer and distance bin, give 60 cells each. All 120 beat their label-swap control, and every control's upper bound is at or below 0.521. ADR 0003 freezes only layer 16 at distance ≥ 128, so this grid is descriptive. The tables give accuracy on held-out conflict pairs; the per-cell confidence intervals are about ±0.01–0.04 wide.
+The same refitted linear and MLP probes, run at every layer and distance bin, give 60 cells each. All 120 beat their label-swap control, and every control's upper bound is at or below 0.521. ADR 0003 freezes only layer 16 at distance ≥ 128, so this grid is descriptive. The tables give accuracy on held-out conflict pairs; the per-cell confidence intervals are about ±0.01–0.04 wide. The figure plots the same cells by layer, one line per distance bin, with those intervals as error bars; [`scripts/e1_figure.py`](../scripts/e1_figure.py) draws it from the analysis results.
+
+![Held-out accuracy by layer for linear and MLP probes after no erasure, projection and LEACE, one line per distance bin; every line sits well above the label-swap control at about 0.52.](figures/e1-layer-distance.png)
 
 Linear probe:
 
