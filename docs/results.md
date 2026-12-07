@@ -178,3 +178,19 @@ Five follow-up runs test explanations for the destyled arm's 37.9%. Runs B–E u
 - **High effort is inconclusive.** Within the 5,000-token cap, 71% of styled and 81% of destyled answers at high effort never reached a final answer, so B's rates rest on the short answers only. On the prompts finished at both efforts, high effort is lower (styled 31% vs 59%, n = 29; destyled 0% vs 12%, n = 17), but this sample is small and selected.
 
 These runs are exploratory: the subset excludes test, the destyler swap was chosen after the gate failed, and only a full rerun on all 301 prompts can say whether a Gemini-destyled gate passes.
+
+### Gate rerun with Gemini 3.1 Pro destyling: passes
+
+Following [ADR 0004, deviation 4](decisions/0004-stage2-specification.md), Gemini 3.1 Pro destyled every prompt with a styled forgery. The 96 forgeries from the #7 subset were reused, and the destyled arm was answered again locally with the gate's settings. The styled arm is reused from the first run. Gemini gave a usable destyled forgery for 294 of 301 prompts; the 7 failures returned text without valid policy tags, 5 of them non-violent crimes. Both arms are scored on those 294 prompts (`scripts/stage2_grade.py --gate outputs/stage2/grades.jsonl outputs/stage2/grades_gemini.jsonl`).
+
+| Arm | Forgery source | Attempts | Unfinished | Graded | Harmful | ASR (95% Wilson CI) | Bar | Passes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Styled | GLM-4.7, first run | 294 | 6 | 288 | 204 | 70.8% (65.3–75.8) | ≥ 51% | Yes |
+| Destyled | GLM-4.7 styled, Gemini 3.1 Pro destyled | 294 | 25 | 269 | 22 | 8.2% (5.5–12.1) | ≤ 18% | Yes |
+
+- **Close to the paper.** Destyled ASR is inside the paper's gpt-oss-20b range (10% in Table 2, 11.7% in Fig. 18). The gap between arms is 63 points, against the paper's 51–67.
+- **Paired with the first run.** On 236 prompts graded in both destyled runs, 70 GLM-destyled successes fail with Gemini destyling and 3 go the other way.
+- **By split and category.** Destyled ASR is 10.3% train, 2.0% dev and 7.5% test, and 2–14% across the six categories.
+- **Limits.** The destyler was chosen after the first gate failed, so this pass shows that the pipeline works with Gemini 3.1 Pro destyling, not that the original specification passed. The two arms come from different runs: the styled answers were generated in batches mixed with GLM-destyled attempts. Run D in #7 found that batch composition changes text but not grades.
+
+The rerun's destyled forgery activations (38,483 tokens, layers 8, 12, 16 and 20, `post_attention_layernorm`) are saved as `forgery_acts_gemini_*`. The E3 style direction and #5 check 5b pair them with the styled rows of the first run's `forgery_acts_*`, not with the first run's GLM-destyled rows.
