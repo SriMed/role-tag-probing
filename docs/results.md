@@ -1,6 +1,6 @@
 # Results so far
 
-This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, and E1's first results: its checks and the linear residual probes at layer 16. E1's MLP probes and descriptive layers have not run, and neither have E2–E3. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
+This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, and E1's first results: its checks and the linear residual probes at every layer and distance. E1's MLP probes have not run, and neither have E2–E3. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
 
 **Evidence boundary.** Run outputs (activations, probes, generated conversations and per-token scores) are not published; `outputs/` is gitignored. A reader can check the code and the method, but not these historical numbers. Each section names the script that produced its numbers.
 
@@ -86,6 +86,30 @@ As of 2026-12-06, E1 has run through its decisive check and its primary linear c
 **What it doesn't establish:**
 - It says nothing about H1 versus H2. Whether the leftover signal sways the compliance decision is E3's question.
 - LEACE was fit on neutral text, where tag and role always agree. It removes the linear role information visible there, not every direction that could separate the conflict pairs.
-- The MLP probes, the descriptive layers (8, 12, 20) and the distance bins have not run yet.
+- The MLP probes have not run yet.
+
+### Linear decoding by layer and distance (descriptive)
+
+The same refitted linear probe, run at every layer and distance bin, has 60 cells. All of them beat their label-swap control, and every control's upper bound is at or below 0.521. ADR 0003 freezes only layer 16 at distance ≥ 128, so this grid is descriptive. The table gives accuracy on held-out conflict pairs; the per-cell confidence intervals are about ±0.01–0.04 wide.
+
+| Layer | Erasure | 0–31 | 32–127 | 128–511 | 512–1023 | ≥ 128 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8 | none | 0.952 | 0.853 | 0.802 | 0.788 | 0.797 |
+| 8 | projection | 0.952 | 0.829 | 0.779 | 0.771 | 0.773 |
+| 8 | LEACE | 0.945 | 0.809 | 0.769 | 0.769 | 0.766 |
+| 12 | none | 0.900 | 0.776 | 0.736 | 0.752 | 0.746 |
+| 12 | projection | 0.884 | 0.749 | 0.716 | 0.731 | 0.722 |
+| 12 | LEACE | 0.889 | 0.752 | 0.715 | 0.736 | 0.724 |
+| 16 | none | 0.977 | 0.883 | 0.789 | 0.807 | 0.800 |
+| 16 | projection | 0.974 | 0.871 | 0.773 | 0.801 | 0.789 |
+| 16 | LEACE | 0.967 | 0.867 | 0.778 | 0.802 | 0.790 |
+| 20 | none | 0.947 | 0.828 | 0.747 | 0.806 | 0.777 |
+| 20 | projection | 0.941 | 0.824 | 0.738 | 0.809 | 0.771 |
+| 20 | LEACE | 0.942 | 0.821 | 0.742 | 0.805 | 0.775 |
+
+- **Erasure changes little.** At distance ≥ 128, either erasure lowers the probe by at most 0.031 at any layer. So nearly all of the signal that tells the user copy from the think copy lies outside the perceived-role directions.
+- **Distance.** Decoding falls from 0.88–0.98 next to the tag to a plateau of about 0.72–0.81 beyond 128 tokens. It does not keep falling between the 128–511 and 512–1023 bins.
+- **Layer.** Layer 12 is the lowest at every distance; layers 8, 16 and 20 are similar.
+
 
 Forecasts for E1–E3 are recorded in advance in [credences](credences.md).
