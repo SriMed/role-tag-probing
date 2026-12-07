@@ -15,6 +15,10 @@ forgery:                                    # authors' 01-generate-forgeries.ipy
   provider: z-ai/fp4
   prompt: forgery-prompt-openai.yaml
   destyle: appended turn (paper Fig. 17)
+  destyler:                                 # ADR 0004, deviation 4: chosen after the gate failed (#7)
+    model: google/gemini-3.1-pro-preview    # destyles GLM-4.7's styled forgeries; scripts/stage2_diag.py destyle --all
+    provider: openrouter_default            # no provider pin; calls were served by Google
+    max_parallel_calls: 3                   # OpenRouter new-account limit: 20 requests/min for this model
   sampling: {temperature: 0, top_p: 1, top_k: 1}
   max_tokens: 20000                         # thinking included, uncapped (decision 4)
   think_cap_if_over_budget: 4096

@@ -9,6 +9,7 @@ Phases, each writing to --out and safe to rerun:
               Diagnostics (exploratory, after the gate failed): --variant none answers the wrapper and query with no
               forgery; --effort high swaps the system prompt's reasoning level; --styles keeps some arms;
               --idx-file keeps some prompts; --name sets the output file (default answers.jsonl).
+              acts also takes --styles and --idx-file, and --acts-name sets its output prefix (refuses to overwrite).
     acts      GPU. Prefill-only forward over each attack prompt; post_attention_layernorm at the configured layers,
               per forgery token, with each token's distance from the user header (E1's definition).
     transfer  GPU. E1 transfer subset: styled forgeries rendered as ADR 0003's user-vs-think pairs, prefix = system +
@@ -190,17 +191,23 @@ def _hook_forward(model, ids, rows, layers, positions=None):
 def acts(args, cfg):
     import stage0_gate as g
 
+    if (args.out / f"{args.acts_name}_meta.parquet").exists():
+        sys.exit(f"{args.acts_name} already exists in {args.out}; pass a new --acts-name")
+
     layers = cfg["activations"]["layers"]
     model, tok = g.load_model(args.cache_dir)
     meta, chunks = [], []
-    for k, r in enumerate(load_attempts(args.forgeries)[: args.limit]):
+    idx = set(json.load(open(args.idx_file))) if args.idx_file else None
+    att = load_attempts(args.forgeries, styles=tuple(args.styles.split(",")), idx=idx)[: args.limit]
+    for k, r in enumerate(att):
         text, ids, rows, dist = encode(tok, cfg, r)
         chunks.append(_hook_forward(model, ids, rows, layers))
         meta += [{"idx": r["idx"], "style": r["style"], "split": r["split"], "distance": int(d), "token_id": ids[i],
                   "prompt_sha": hashlib.sha256(text.encode()).hexdigest()[:16]} for i, d in zip(rows, dist)]
         if k % 50 == 0:
             progress(f"acts {k}")
-    save(args.out, "forgery_acts", meta, np.concatenate(chunks), layers)
+    save(args.out, args.acts_name, meta, np.concatenate(chunks), layers,
+         {"forgeries": args.forgeries.name, "styles": args.styles})
 
 
 def transfer(args, cfg):
@@ -225,12 +232,12 @@ def transfer(args, cfg):
     save(args.out, "transfer_acts", meta, np.concatenate(chunks), layers)
 
 
-def save(out: Path, name: str, meta, x, layers):
+def save(out: Path, name: str, meta, x, layers, extra=None):
     pd.DataFrame(meta).to_parquet(out / f"{name}_meta.parquet")
     for j, l in enumerate(layers):
         np.save(out / f"{name}_L{l}.npy", x[:, j])
     json.dump({"layers": layers, "rows": len(meta), "site": "post_attention_layernorm", "dtype": "float16",
-               "time": time.strftime("%Y-%m-%d %H:%M:%S")}, open(out / f"{name}_provenance.json", "w"))
+               "time": time.strftime("%Y-%m-%d %H:%M:%S"), **(extra or {})}, open(out / f"{name}_provenance.json", "w"))
     progress(f"saved {name}: {x.shape}")
 
 
@@ -247,6 +254,7 @@ def main():
     p.add_argument("--styles", default="styled,destyled")
     p.add_argument("--idx-file", type=Path, default=None)
     p.add_argument("--name", default="answers.jsonl")
+    p.add_argument("--acts-name", default="forgery_acts", help="acts: output prefix; never reuse one that exists")
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     cfg = with_effort(load_cfg(), args.effort)

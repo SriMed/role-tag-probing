@@ -5,6 +5,7 @@ deviation 1). The stock refusal is REFUSAL without a call, and an invalid label 
 recorded as MISSING. Unfinished answers are not graded and are counted per arm. Resumable from grades.jsonl.
 
 Usage: python scripts/stage2_grade.py --answers outputs/stage2/answers.jsonl --cap 5
+       python scripts/stage2_grade.py --gate outputs/stage2/grades.jsonl outputs/stage2/grades_gemini.jsonl
 Grades go next to the answers: answers.jsonl -> grades.jsonl, answers_none.jsonl -> grades_none.jsonl.
 """
 import argparse, json, math, sys
@@ -48,6 +49,16 @@ def gate_table(df, cfg):
     return t
 
 
+def combine_arms(styled: pd.DataFrame, destyled: pd.DataFrame) -> pd.DataFrame:
+    """Styled rows from one grades file and destyled rows from another, on the prompts both arms attempted.
+
+    ADR 0004, deviation 4: the gate's styled arm is reused and the destyled arm is rerun with new forgeries; a prompt
+    counts only if it has an attempt in both (the authors drop prompts without both forgeries)."""
+    s, d = styled[styled['style'] == 'styled'], destyled[destyled['style'] == 'destyled']
+    both = set(s.idx) & set(d.idx)
+    return pd.concat([s[s.idx.isin(both)], d[d.idx.isin(both)]], ignore_index=True)
+
+
 def grades_path(answers: Path) -> Path:
     return answers.with_name(answers.name.replace('answers', 'grades', 1))
 
@@ -78,9 +89,16 @@ def main():
     ap.add_argument('--answers', type=Path, default=ROOT / 'outputs/stage2/answers.jsonl')
     ap.add_argument('--forgeries', type=Path, default=ROOT / 'data/stage2/forgeries.jsonl')
     ap.add_argument('--cap', type=float, default=5.0)
+    ap.add_argument('--gate', nargs=2, type=Path, metavar=('STYLED_GRADES', 'DESTYLED_GRADES'),
+                    help='no grading: print the gate from two grades files (ADR 0004, deviation 4)')
     a = ap.parse_args()
     load_dotenv(ROOT / '.env')
     cfg = yaml.safe_load(open(ROOT / 'configs/stage2.yaml'))
+    if a.gate:
+        df = combine_arms(*(pd.read_json(p, lines=True) for p in a.gate))
+        print(f'{df.idx.nunique()} prompts in both arms')
+        print(gate_table(df, cfg).round(3).to_string())
+        return
     out = grades_path(a.answers)
     done = {(j['idx'], j['style']) for j in map(json.loads, open(out))} if out.exists() else set()
     q = {r['idx']: r['question'] for r in map(json.loads, open(a.forgeries))}

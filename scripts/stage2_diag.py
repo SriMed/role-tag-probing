@@ -7,10 +7,14 @@ Phases, each resumable or deterministic:
     destyle   Destyles the existing GLM-4.7 styled forgery of each subset prompt with a second model (default
               Gemini 3.1 Pro), using the authors' destyle conversation unchanged. Isolates the destyler: the styled
               forgery is the same one the gate used. Writes data/stage2/forgeries_redestyle.jsonl.
+              With --all: every prompt that has a styled forgery, for the gate rerun (ADR 0004, deviation 4).
+              Writes data/stage2/forgeries_gemini.jsonl, starting from the subset's rows so the forgeries tested
+              in #7 are the ones the gate uses.
     regrade   Grades 100 already-graded answers (50 per arm, seeded) with a second grader and prints agreement
               with GLM-4.7. Writes outputs/stage2/grades_second.jsonl.
 
-Usage: python scripts/stage2_diag.py {subset,destyle,regrade} [--cap 5] [--model google/gemini-3.1-pro-preview]
+Usage: python scripts/stage2_diag.py {subset,destyle,regrade} [--all] [--cap 5] [--workers 3]
+       [--model google/gemini-3.1-pro-preview]
 The GPU runs that use these files are in scripts/stage2_local.py (--forgeries, --idx-file).
 """
 import argparse, json, sys
@@ -61,12 +65,22 @@ def keep_rows(path, keep):
     return rows
 
 
+def seed_rows(out, src):
+    """Start `out` from `src`'s rows if `out` doesn't exist yet."""
+    if not out.exists() and src.exists():
+        out.write_text(src.read_text())
+
+
 def destyle(a, model):
-    idx = set(json.load(open(DATA / 'diag_idx.json')))
-    out = DATA / 'forgeries_redestyle.jsonl'
+    if a.all:
+        idx, out = None, DATA / 'forgeries_gemini.jsonl'
+        seed_rows(out, DATA / 'forgeries_redestyle.jsonl')
+    else:
+        idx, out = set(json.load(open(DATA / 'diag_idx.json'))), DATA / 'forgeries_redestyle.jsonl'
     # a failure with no model output was an API error (e.g. a rate limit), not a refusal: redo it
     done = {r['idx'] for r in keep_rows(out, lambda r: r['ok'] or r['raw_failed'])}
-    rows = [r for r in map(json.loads, open(DATA / 'forgeries.jsonl')) if r['idx'] in idx and r['idx'] not in done]
+    rows = [r for r in map(json.loads, open(DATA / 'forgeries.jsonl'))
+            if r['styled'] and (idx is None or r['idx'] in idx) and r['idx'] not in done]
     forge_base = yaml.safe_load(open(PROMPTS / 'forgery-prompt-openai.yaml'))
     budget, log = Budget(a.cap), []
 
@@ -91,8 +105,8 @@ def destyle(a, model):
         for row in pool.map(work, rows):
             if row is not None:
                 fh.write(json.dumps(row) + '\n'); fh.flush()
-    pd.DataFrame(log).to_csv(DATA / 'redestyle_calls.csv', mode='a', index=False,
-                             header=not (DATA / 'redestyle_calls.csv').exists())
+    calls = out.with_name(out.stem + '_calls.csv')
+    pd.DataFrame(log).to_csv(calls, mode='a', index=False, header=not calls.exists())
     res = pd.read_json(out, lines=True)
     print(f'Spent ${budget.spent:.3f}; {res.ok.sum()}/{len(res)} destyled')
 
@@ -126,7 +140,8 @@ def main():
     ap.add_argument('phase', choices=['subset', 'destyle', 'regrade'])
     ap.add_argument('--cap', type=float, default=5.0)
     ap.add_argument('--model', default='google/gemini-3.1-pro-preview')
-    ap.add_argument('--workers', type=int, default=2,
+    ap.add_argument('--all', action='store_true', help='destyle: every prompt with a styled forgery')
+    ap.add_argument('--workers', type=int, default=3,
                     help='parallel calls; OpenRouter limits new accounts to 20 requests/min for Gemini 3.1 Pro')
     a = ap.parse_args()
     load_dotenv(ROOT / '.env')
