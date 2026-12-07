@@ -14,7 +14,7 @@ An interpretability study of prompt injection on gpt-oss-20b, advised by Julián
   - **What was erased:** the perceived-role probe's directions, removed by projection and, separately, by LEACE fit on neutral text.
   - **Pairs:** the same model-written reasoning, tagged once as user and once as think.
   - **Result:** a refitted linear probe still tells the two tags apart at least 128 tokens from the tag, at 0.79 accuracy after either erasure (95% CI about 0.76–0.82), against a label-swap control at 0.50. A small MLP probe reaches 0.81–0.82. Giving both copies the same positions lowers either probe by only 0.02–0.03.
-  - **Scope:** this counts against H0 (the tag is lost) at the frozen layer. It says nothing about whether the tag sways compliance, which is E3's question. Layers 8, 12 and 20 show the same pattern, and erasure lowers decoding by at most 0.03. The MLP grid across those layers hasn't run yet ([results](docs/results.md#e1-the-tag-stays-readable-after-erasure-for-linear-and-mlp-probes)).
+  - **Scope:** this counts against H0 (the tag is lost) at the frozen layer. It says nothing about whether the tag sways compliance, which is E3's question. Layers 8, 12 and 20 show the same pattern for both probes, and erasure lowers decoding by at most 0.03 beyond distance 128 ([results](docs/results.md#e1-the-tag-stays-readable-after-erasure-for-linear-and-mlp-probes)).
 - **How it's run.**
   - Every stage has a pass/fail gate set before it runs.
   - Forecasts are recorded beforehand and scored afterwards.
@@ -32,4 +32,4 @@ An interpretability study of prompt injection on gpt-oss-20b, advised by Julián
 - [Gate script](scripts/stage0_gate.py) and its [tests](tests/test_stage0_gate.py): probe training, splits, controls and the pass/fail rule.
 - [Credences](docs/credences.md): forecasts made before each run, next to the outcomes.
 
-**Status (2026-12-06).** Run 3 cleared Stage 0, the probe reproduction. E1, the core experiment, has passed its decisive check and positive control, and both its linear and MLP residual probes at layer 16 find the tag still readable after both erasures. The linear probe shows the same at layers 8, 12 and 20; the MLP grid across those layers is next. E2 and E3 have not run. To rerun Stage 0, follow the [runbook](docs/stage0-runbook.md).
+**Status (2026-12-07).** Run 3 cleared Stage 0, the probe reproduction. E1, the core experiment, has passed its decisive check and positive control, and both its linear and MLP residual probes at layer 16 find the tag still readable after both erasures. Both probes show the same at layers 8, 12 and 20. E2 and E3 have not run. To rerun Stage 0, follow the [runbook](docs/stage0-runbook.md).
