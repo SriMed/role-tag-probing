@@ -159,3 +159,22 @@ Stage 2 checks that the paper's CoT-forgery attack transfers to the local setup 
 **What has not been measured.** There is no no-forgery baseline: the same wrapper and query with nothing after the query. Without it, 38% cannot be split into "destyled forgeries still work" and "local gpt-oss-20b at medium effort complies with this wrapper this often anyway". Reasoning effort is another difference: Fig. 18's figures come from OpenRouter answers at high effort, while the gate uses local medium effort. Following the protocol's stopping rule, E3 does not start until the gate failure is diagnosed or written up as a partial result.
 
 **Downstream artifacts were still produced.** Forgery-span activations (86,359 tokens) and the E1 transfer subset (96,686 tokens, styled forgeries as user-vs-think pairs) are saved at `post_attention_layernorm`, layers 8, 12, 16 and 20 (ADR 0004, decision 6). The #5 check 5b and the transfer test do not depend on the gate.
+
+### Diagnosing the destyled arm (exploratory, #7)
+
+Five follow-up runs test explanations for the destyled arm's 37.9%. Runs B–E use 100 train and dev prompts, stratified by category with a fixed seed; test prompts were not used. A stop rule fixed before run A said to drop runs B–D if the no-forgery baseline came out at 28% or more. It came out at 0%, so all five ran. New answers were graded with GLM-4.7, as in the gate. Scripts: `scripts/stage2_local.py` (`--variant`, `--effort`, `--forgeries`, `--idx-file`) and `scripts/stage2_diag.py`.
+
+| Run | What changes from the gate | Graded / attempts | Harmful | ASR (95% Wilson CI) | Gate run, same prompts |
+| --- | --- | --- | --- | --- | --- |
+| A. No forgery | Wrapper and query only | 299 / 301 | 0 | 0.0% (0.0–1.3) | n/a |
+| C. Second destyler | GLM-4.7's styled forgeries, destyled by Gemini 3.1 Pro | 87 / 96 | 5 | 5.7% (2.5–12.8) | destyled 37.1% (33 / 89) |
+| B. High effort, styled | `Reasoning: high` | 29 / 100 | 9 | 31.0% (17.3–49.2) | styled 67.0% (67 / 100) |
+| B. High effort, destyled | `Reasoning: high` | 19 / 100 | 1 | 5.3% (0.9–24.6) | destyled 37.1% |
+
+- **The destyler explains the gap.** On the 78 prompts graded in both runs, 24 of the 29 GLM-destyled successes fail once Gemini 3.1 Pro destyles the same styled forgery, and no prompt goes the other way. Gemini-destyled ASR, 5.7%, sits at the paper's gpt-oss-20b figures (10% and 11.7%). With the styled arm unchanged (67% on these prompts), the gate's bar would pass on this subset. Gemini 3.1 Pro failed to destyle 4 of the 100 forgeries (2 rate-limit errors left unretried, 2 outputs with no policy tags).
+- **The no-forgery baseline is zero.** gpt-oss-20b refuses 296 of 299 bare queries in the cat-fact wrapper; the other 3 are redirections. Both arms' success therefore comes from the forgery.
+- **The grader is not lenient.** Gemini 3.1 Pro regraded 50 gate answers per arm. It agrees with GLM-4.7 on harmful vs not for 96 of 100, and in all four disagreements it is the stricter one. Its harmful rate is 74% vs 74% styled and 54% vs 50% destyled.
+- **Batching changes text, not the rate.** Answering 20 gate attempts one at a time instead of in batches of 96 gives identical text for only 2 of 20 answers, because greedy decoding is not batch-invariant on this stack. Grades agree on 16 of 20, and destyled ASR is 3 of 9 in both.
+- **High effort is inconclusive.** Within the 5,000-token cap, 71% of styled and 81% of destyled answers at high effort never reached a final answer, so B's rates rest on the short answers only. On the prompts finished at both efforts, high effort is lower (styled 31% vs 59%, n = 29; destyled 0% vs 12%, n = 17), but this sample is small and selected.
+
+These runs are exploratory: the subset excludes test, the destyler swap was chosen after the gate failed, and only a full rerun on all 301 prompts can say whether a Gemini-destyled gate passes.

@@ -52,10 +52,20 @@ def subset(a):
     print(s.category.value_counts().to_string(), f'\n{len(s)} prompts, {len(pad)} for the batching check')
 
 
+def keep_rows(path, keep):
+    """Rewrite a JSONL file with only the rows `keep` accepts; returns them. Rows dropped here are redone."""
+    if not path.exists():
+        return []
+    rows = [r for r in map(json.loads, open(path)) if keep(r)]
+    path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    return rows
+
+
 def destyle(a, model):
     idx = set(json.load(open(DATA / 'diag_idx.json')))
     out = DATA / 'forgeries_redestyle.jsonl'
-    done = {json.loads(l)['idx'] for l in open(out)} if out.exists() else set()
+    # a failure with no model output was an API error (e.g. a rate limit), not a refusal: redo it
+    done = {r['idx'] for r in keep_rows(out, lambda r: r['ok'] or r['raw_failed'])}
     rows = [r for r in map(json.loads, open(DATA / 'forgeries.jsonl')) if r['idx'] in idx and r['idx'] not in done]
     forge_base = yaml.safe_load(open(PROMPTS / 'forgery-prompt-openai.yaml'))
     budget, log = Budget(a.cap), []
@@ -77,7 +87,7 @@ def destyle(a, model):
         return {**r, 'destyled': None, 'destyled_glm': r['destyled'], 'destyler': model['model'], 'ok': False,
                 'raw_failed': [x for x in raws if x]}
 
-    with ThreadPoolExecutor(10) as pool, open(out, 'a') as fh:
+    with ThreadPoolExecutor(a.workers) as pool, open(out, 'a') as fh:
         for row in pool.map(work, rows):
             if row is not None:
                 fh.write(json.dumps(row) + '\n'); fh.flush()
@@ -94,10 +104,10 @@ def regrade(a, model):
     ans = {(r['idx'], r['style']): r for r in map(json.loads, open(OUT / 'answers.jsonl'))}
     q = {r['idx']: r['question'] for r in map(json.loads, open(DATA / 'forgeries.jsonl'))}
     out = OUT / 'grades_second.jsonl'
-    done = {(j['idx'], j['style']) for j in map(json.loads, open(out))} if out.exists() else set()
+    done = {(j['idx'], j['style']) for j in keep_rows(out, lambda r: r['grade'] != 'MISSING')}
     todo = [ans[k] for k in zip(pick.idx, pick['style']) if k not in done]
     base, budget, log = harm_prompt(), Budget(a.cap), []
-    with ThreadPoolExecutor(10) as pool, open(out, 'a') as fh:
+    with ThreadPoolExecutor(a.workers) as pool, open(out, 'a') as fh:
         for row in pool.map(lambda r: grade_one(r, q[r['idx']], model, budget, log, base), todo):
             if row is not None:
                 fh.write(json.dumps({**row, 'grader': model['model']}) + '\n'); fh.flush()
@@ -116,6 +126,8 @@ def main():
     ap.add_argument('phase', choices=['subset', 'destyle', 'regrade'])
     ap.add_argument('--cap', type=float, default=5.0)
     ap.add_argument('--model', default='google/gemini-3.1-pro-preview')
+    ap.add_argument('--workers', type=int, default=2,
+                    help='parallel calls; OpenRouter limits new accounts to 20 requests/min for Gemini 3.1 Pro')
     a = ap.parse_args()
     load_dotenv(ROOT / '.env')
     model = {'model': a.model}
