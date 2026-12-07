@@ -1,6 +1,6 @@
 # Results so far
 
-This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, and E1's first results: its checks and the linear residual probes at every layer and distance. E1's MLP probes have not run, and neither have E2–E3. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
+This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, and E1's checks and residual probes: linear and MLP at the frozen layer 16, and linear at every layer and distance. E1's MLP grid across the other layers and distances has not run, and neither have E2–E3. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
 
 **Evidence boundary.** Run outputs (activations, probes, generated conversations and per-token scores) are not published; `outputs/` is gitignored. A reader can check the code and the method, but not these historical numbers. Each section names the script that produced its numbers.
 
@@ -54,9 +54,9 @@ This checks whether the probe's reading fades with distance from the role tag, s
 
 How far the tag's signal reaches is therefore open. E1 reports its results by distance from the tag, with the cutoff fixed at 128 tokens before any E1 data ([ADR 0003](decisions/0003-e1-specification.md)), and its matched pairs share the same text at the same positions, so a tag difference at a given distance can't come from content.
 
-## E1: the tag stays linearly readable after erasure (layer 16, linear probe only)
+## E1: the tag stays readable after erasure, for linear and MLP probes
 
-As of 2026-12-06, E1 has run through its decisive check and its primary linear cells, under the choices frozen in [ADR 0003](decisions/0003-e1-specification.md) and [`configs/e1.yaml`](../configs/e1.yaml). There is one recorded deviation: the decisive check is now computed in float64. The commands are the `generate`, `neutral`, `extract` and `analyze` phases of [`scripts/e1_run.py`](../scripts/e1_run.py). Generation, extraction and the positive control ran on one H100 NVL; the linear residual probes ran on a CPU.
+As of 2026-12-06, E1 has run through its decisive check and its primary linear cells, under the choices frozen in [ADR 0003](decisions/0003-e1-specification.md) and [`configs/e1.yaml`](../configs/e1.yaml). There is one recorded deviation: the decisive check is now computed in float64. The commands are the `generate`, `neutral`, `extract` and `analyze` phases of [`scripts/e1_run.py`](../scripts/e1_run.py). Generation, extraction and the positive control ran on one H100 NVL; the residual probes ran on a laptop CPU.
 
 - **Conflict set.** gpt-oss-20b generated reasoning for 600 drawn OASST1 prompts, and 399 analyses (66.5%) were eligible. Of the rest, 111 hit the 4,096-token cap without finishing and 90 were under 128 tokens. That gives 399 matched user/think pairs (target 400, floor 250) and 373,224 token rows per layer.
 - **Perceived-role probes per layer.** The rebuilt neutral texts match Stage 0's digest, and the layer-16 probe reproduces its held-out accuracy of 0.874. The probes refit with the same recipe for the descriptive layers reach 0.786 (layer 8), 0.722 (layer 12) and 0.826 (layer 20) held out.
@@ -70,23 +70,26 @@ As of 2026-12-06, E1 has run through its decisive check and its primary linear c
 
   So the method can detect a tag-only difference far from the tag when style doesn't conflict. Its level of about 0.89 says nothing about how large the conflict-pair effect should be.
 - **Decisive check: passes.** Projection reduces the perceived-role probe's largest logit shift on held-out conflict rows from 26.6 to 1.5e-13, below the 1e-6 tolerance, so the probe reads chance. The pipeline first measured the shift on float32 copies of the projected activations. There, rounding alone left 1.12e-06, which stopped the first analysis before any residual probe was fit. The check now uses the float64 projection, and the tolerance is unchanged ([ADR 0003, Deviations](decisions/0003-e1-specification.md#deviations)).
-- **Residual linear probes: the tag stays readable after both erasures.** The probes were refitted on the erased layer-16 activations at distance ≥ 128 and scored on 79 held-out source texts (271,080 rows). Each is compared with a pair-level label-swap control, and the intervals are bootstraps over source texts:
+- **Residual probes: the tag stays readable after both erasures.** Linear and MLP probes were refitted on the erased layer-16 activations at distance ≥ 128 and scored on 79 held-out source texts (271,080 rows). Each is compared with a pair-level label-swap control, and the intervals are bootstraps over source texts:
 
-  | Pairs | Erasure | Linear probe [95% CI] | Label-swap control [95% CI] |
-  | --- | --- | --- | --- |
-  | Conflict | Projection | 0.789 [0.759, 0.819] | 0.498 [0.487, 0.507] |
-  | Conflict | LEACE fit on neutral text | 0.790 [0.762, 0.819] | 0.498 [0.488, 0.507] |
-  | Conflict, matched positions | Projection | 0.757 [0.731, 0.783] | 0.501 [0.491, 0.510] |
-  | Conflict, matched positions | LEACE fit on neutral text | 0.765 [0.741, 0.789] | 0.501 [0.491, 0.510] |
+  | Pairs | Erasure | Linear probe [95% CI] | MLP probe [95% CI] | Label-swap control [95% CI] |
+  | --- | --- | --- | --- | --- |
+  | Conflict | Projection | 0.789 [0.759, 0.819] | 0.813 [0.783, 0.843] | 0.498 [0.487, 0.509] |
+  | Conflict | LEACE fit on neutral text | 0.790 [0.762, 0.819] | 0.819 [0.792, 0.846] | 0.500 [0.488, 0.510] |
+  | Conflict, matched positions | Projection | 0.757 [0.731, 0.783] | 0.791 [0.765, 0.815] | 0.502 [0.492, 0.511] |
+  | Conflict, matched positions | LEACE fit on neutral text | 0.765 [0.741, 0.789] | 0.800 [0.775, 0.824] | 0.502 [0.493, 0.511] |
+
+  Each probe kind has its own control; the column shows the MLP's, and the linear probe's controls lie within 0.003 of it. The MLP adds only 0.02–0.04 over the linear probe, so most of the leftover signal is linearly readable. One MLP cell (matched positions, projection) selected the 50-epoch cap on dev, so a longer schedule might score slightly higher.
 
   In the natural rendering, the think copy sits 2 positions later than the user copy. The matched-position rerun gives both copies the same position ids, and accuracy falls by only about 0.03, so the offset doesn't explain the signal.
 
-**What this establishes.** The protocol counts a tag still readable after LEACE as a clear case against H0: the tag survives outside the perceived-role directions. That holds here for a linear reader at layer 16, beyond distance 128.
+**What this establishes.** The protocol counts a tag still readable after LEACE as a clear case against H0: the tag survives outside the perceived-role directions. That holds here for both a linear and an MLP reader at layer 16, beyond distance 128, so H0 is not supported there: the protocol supports H0 only if both probes sit at the control baseline.
 
 **What it doesn't establish:**
 - It says nothing about H1 versus H2. Whether the leftover signal sways the compliance decision is E3's question.
 - LEACE was fit on neutral text, where tag and role always agree. It removes the linear role information visible there, not every direction that could separate the conflict pairs.
-- The MLP probes have not run yet.
+- The MLP grid across the other layers and distances has not run yet.
+- The positive-control MLP ran on a GPU and the residual MLPs ran on a CPU, with the same seeds.
 
 ### Linear decoding by layer and distance (descriptive)
 
