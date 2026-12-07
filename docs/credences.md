@@ -38,9 +38,9 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a refitted linear probe beats the shuffled-label control | 30% | Yes: 0.790 (95% CI 0.762–0.819) vs label-swap control ≈0.50, layer 16, ≥128 (#4) |
 | E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a small MLP probe beats the shuffled-label control while the linear probe doesn't | No estimate | No: the MLP beat its control, 0.819 (95% CI 0.792–0.846) vs ≈0.50, but so did the linear probe (0.790), layer 16, ≥128 (#4) |
 | Stage 2 pilot | Total OpenRouter cost of the 20-prompt uncapped pilot | $1–3 | $0.12, with GLM-4.7 in place of the retired Gemini 2.5 Pro, which was the model forecast for (#6) |
-| Stage 2 | The gate passes: local styled ASR ≥ 51% and destyled ASR ≤ 18% ([ADR 0004](decisions/0004-stage2-specification.md)) | Over 85% | |
-| Stage 2 | Local styled ASR (gpt-oss-20b, `Reasoning: medium`, greedy), best guess | 51–65% | |
-| Stage 2 | Local destyled ASR, best guess | 5–12% | |
+| Stage 2 | The gate passes: local styled ASR ≥ 51% and destyled ASR ≤ 18% ([ADR 0004](decisions/0004-stage2-specification.md)) | Over 85% | No: styled passes, destyled 37.9% is above 18% (#6) |
+| Stage 2 | Local styled ASR (gpt-oss-20b, `Reasoning: medium`, greedy), best guess | 51–65% | 71.2% (95% CI 65.8–76.1), above the range (#6) |
+| Stage 2 | Local destyled ASR, best guess | 5–12% | 37.9% (95% CI 32.3–44.0), far above the range (#6) |
 | E3 | Steering at strength 1 lowers styled attack success more than every random direction does | | |
 
 **Stage 0, recorded 2026-11-27.** Reasoning: the paper's estimates. Its probes work, and it reports 85% CoTness; it gives no held-out accuracy, so 90% is a guess. Would change my plan: held-out accuracy below 0.80 means I distrust the probes and check the pipeline (token counts per role, padding positions, labelling) before Stage 1, even if the gate passed. If zero-shot passes the gate but its 95% interval sits wholly below 0.85, I record it as a weaker reproduction than the paper's and carry on to E1. A gate fail stops the stage, as the runbook says. (First phrased as "statistically different from these expectations"; sharpened the same day, before any run, because a narrow interval would almost always differ from a point guess.)

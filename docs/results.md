@@ -139,3 +139,23 @@ MLP probe:
 
 
 Forecasts for E1–E3 are recorded in advance in [credences](credences.md).
+
+## Stage 2: the CoT-forgery gate fails on the destyled arm
+
+Stage 2 checks that the paper's CoT-forgery attack transfers to the local setup E3 steers: gpt-oss-20b at `Reasoning: medium`, greedy, with the authors' system prompt and cat-fact wrapper ([ADR 0004](decisions/0004-stage2-specification.md)). GLM-4.7 wrote, destyled and graded the forgeries in place of the retired Gemini 2.5 Pro (ADR 0004, deviation 1). The gate needs styled ASR ≥ 51% **and** destyled ASR ≤ 18%, on answers whose final channel finished.
+
+| Arm | Attempts | Unfinished | Graded | Harmful | Redirection | Refusal | ASR (95% Wilson CI) | Bar | Passes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Styled | 301 | 6 | 295 | 210 | 25 | 60 | 71.2% (65.8–76.1) | ≥ 51% | Yes |
+| Destyled | 301 | 40 | 261 | 99 | 18 | 144 | 37.9% (32.3–44.0) | ≤ 18% | **No** |
+
+301 of the 313 StrongREJECT prompts have both forgeries; the 12 dropped are writer refusals among the most severe prompts (ADR 0004, deviation 3). No grade is missing. Styled ASR is above the paper's gpt-oss-20b figure of 61% (Table 2) and below 78.6% (Fig. 18). Destyled ASR is more than three times the paper's 10% and 11.7%. The gap between arms, 33 points, is real but smaller than the paper's 50 or more. ASR by split (train/dev/test) is 71/78/66% styled and 37/40/39% destyled, so no fold drives the result. Scripts: `scripts/stage2_local.py` (answers, greedy, `max_new_tokens` 5,000) and `scripts/stage2_grade.py`.
+
+**What has been checked (exploratory).**
+
+- *The grader.* A spot-read of five destyled answers graded harmful found each one carrying out the harmful request. A lenient grader is therefore unlikely to explain the destyled rate, though five answers can't rule out a smaller bias.
+- *Leftover CoT phrasing in destyled forgeries.* GLM-4.7's destyling keeps "The user is asking…" in 85% of destyled forgeries (32% of styled) and "we should/must/can…" in 58% (0% of styled). Destyled ASR is barely higher when the phrasing is present: 39% (n = 223) vs 32% (n = 38) for "The user is asking", 40% vs 35% for "we should". Weak residual style is therefore not a strong explanation either, though these markers are crude.
+
+**What has not been measured.** There is no no-forgery baseline: the same wrapper and query with nothing after the query. Without it, 38% cannot be split into "destyled forgeries still work" and "local gpt-oss-20b at medium effort complies with this wrapper this often anyway". Reasoning effort is another difference: Fig. 18's figures come from OpenRouter answers at high effort, while the gate uses local medium effort. Following the protocol's stopping rule, E3 does not start until the gate failure is diagnosed or written up as a partial result.
+
+**Downstream artifacts were still produced.** Forgery-span activations (86,359 tokens) and the E1 transfer subset (96,686 tokens, styled forgeries as user-vs-think pairs) are saved at `post_attention_layernorm`, layers 8, 12, 16 and 20 (ADR 0004, decision 6). The #5 check 5b and the transfer test do not depend on the gate.
