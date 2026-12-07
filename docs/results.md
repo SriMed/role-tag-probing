@@ -89,6 +89,7 @@ As of 2026-12-06, E1 has run through its decisive check and its primary linear c
 - It says nothing about H1 versus H2. Whether the leftover signal sways the compliance decision is E3's question.
 - LEACE was fit on neutral text, where tag and role always agree. It removes the linear role information visible there, not every direction that could separate the conflict pairs.
 - The positive-control MLP ran on a GPU and the residual MLPs ran on a CPU, with the same seeds.
+- An exploratory audit found no pipeline leak. The two copies carry identical token ids at every probed row, and the saved rows match the activations ([`scripts/e1_audit_tokens.py`](../scripts/e1_audit_tokens.py)). Folds, row sampling and the label swap treat both copies of a pair alike. A same-tag negative control, with both copies tagged user, has not run.
 
 ### Linear and MLP decoding by layer and distance (descriptive)
 
@@ -133,7 +134,7 @@ MLP probe:
 
 - **Erasure changes little.** At distance ≥ 128, either erasure lowers the linear probe by at most 0.031 and the MLP by at most 0.022 at any layer. So nearly all of the signal that tells the user copy from the think copy lies outside the perceived-role directions.
 - **The MLP adds little.** It scores between 0.003 below and 0.037 above the linear probe in every cell, so most of the leftover signal is linearly readable at every layer, not only at layer 16.
-- **Distance.** Decoding falls from 0.88–0.98 next to the tag to a plateau of about 0.72–0.83 beyond 128 tokens, for both probes. It does not keep falling between the 128–511 and 512–1023 bins.
+- **Distance.** Decoding falls from 0.88–0.98 next to the tag to a plateau of about 0.72–0.83 beyond 128 tokens, for both probes. It does not keep falling between the 128–511 and 512–1023 bins: the far bin scores higher at layers 16 and 20. Only texts longer than 512 tokens reach it, but restricting 128–511 to those texts lowers it slightly, so the rise is not a composition effect. The same texts are decoded better 512–1023 tokens from the tag than 128–511 tokens from it, by about 0.03 at layer 16 and 0.07 at layer 20 (linear probe; exploratory, [`scripts/e1_audit_bins.py`](../scripts/e1_audit_bins.py)).
 - **Layer.** Layer 12 is the lowest at every distance for both probes; layers 8, 16 and 20 are similar.
 
 
