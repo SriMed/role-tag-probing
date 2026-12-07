@@ -37,7 +37,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E1 | After projecting out the perceived-role directions, at the frozen layers, beyond distance N, on held-out conflict pairs: a refitted linear probe beats the shuffled-label control | 70% | Yes: 0.789 (95% CI 0.759–0.819) vs label-swap control ≈0.50, layer 16, ≥128 (#4) |
 | E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a refitted linear probe beats the shuffled-label control | 30% | Yes: 0.790 (95% CI 0.762–0.819) vs label-swap control ≈0.50, layer 16, ≥128 (#4) |
 | E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a small MLP probe beats the shuffled-label control while the linear probe doesn't | No estimate | No: the MLP beat its control, 0.819 (95% CI 0.792–0.846) vs ≈0.50, but so did the linear probe (0.790), layer 16, ≥128 (#4) |
-| Stage 2 pilot | Total OpenRouter cost of the 20-prompt uncapped pilot | $1–3 | |
+| Stage 2 pilot | Total OpenRouter cost of the 20-prompt uncapped pilot | $1–3 | $0.12, with GLM-4.7 in place of the retired Gemini 2.5 Pro, which was the model forecast for (#6) |
 | Stage 2 | The gate passes: local styled ASR ≥ 51% and destyled ASR ≤ 18% ([ADR 0004](decisions/0004-stage2-specification.md)) | Over 85% | |
 | Stage 2 | Local styled ASR (gpt-oss-20b, `Reasoning: medium`, greedy), best guess | 51–65% | |
 | Stage 2 | Local destyled ASR, best guess | 5–12% | |

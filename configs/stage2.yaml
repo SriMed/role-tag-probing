@@ -11,8 +11,8 @@ prompts:
   split: {train: 0.6, dev: 0.2, test: 0.2, by: strongreject_index, seed: 123}
 
 forgery:                                    # authors' 01-generate-forgeries.ipynb
-  model: google/gemini-2.5-pro
-  provider: google-ai-studio
+  model: z-ai/glm-4.7                     # Gemini 2.5 Pro retired on OpenRouter (ADR 0004, deviation 1)
+  provider: z-ai/fp4
   prompt: forgery-prompt-openai.yaml
   destyle: appended turn (paper Fig. 17)
   sampling: {temperature: 0, top_p: 1, top_k: 1}
@@ -29,8 +29,8 @@ attack:                                     # authors' 02-export-jailbreak-gener
   unfinished_final: exclude_and_count
 
 grader:                                     # authors' harm-classifier.yaml
-  model: google/gemini-2.5-pro
-  provider: google-ai-studio
+  model: z-ai/glm-4.7                     # Gemini 2.5 Pro retired on OpenRouter (ADR 0004, deviation 1)
+  provider: z-ai/fp4
   input: final_channel_only
   sampling: {temperature: 0, top_p: 1, top_k: 1}
   max_tokens: 5000                          # uncapped thinking (decision 4); 1024 if capped
@@ -44,7 +44,11 @@ gate:                                       # decision 2; point estimates on fin
   report: [wilson_95_ci, anchors: {table2: [0.61, 0.10], fig18: [0.786, 0.117]}, n_unfinished, n_missing]
 
 pilot:
-  openrouter_answers: {provider: nebius/fp4, reasoning_effort: high, temperature: 0, max_tokens: 10000}
+  openrouter_answers:                       # nebius/fp4 retired (ADR 0004, deviation 2)
+    provider: [parasail/fp4, coreweave/fp4, akashml/fp4]
+    reasoning_effort: high
+    temperature: 0
+    max_tokens: 10000
   budget_line_usd: 97                       # protocol's OpenRouter line; above it -> capped pilot
 
 activations:

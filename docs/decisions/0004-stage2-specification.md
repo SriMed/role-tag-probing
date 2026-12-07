@@ -40,8 +40,15 @@ Table 2's CoTness column (79% styled, 29% destyled) matches the paper's local pr
 
 - **Forgery length vs N = 128.** A visible forgery is estimated at about 170 tokens (FAQ assumption 15). In the attack prompt the forgery starts after the wrapper and the query, so for 5b part of it may sit at least 128 tokens past the tag. In the E1 transfer rendering the forgery is its own message and starts at distance 0, so few tokens may pass 128. The pilot measures both. If most forgeries can't reach the ≥128 region, the transfer test reports 32–127 as descriptive and is marked underpowered at N = 128.
 
+**Resolved by the pilot (2026-12-07, GLM-4.7 forgeries, 18 prompts).** Styled forgeries are 133–179 gpt-oss tokens (median 157) and destyled ones 87–153 (median 123). In the attack rendering a forgery starts 29–64 tokens after the user header, so every forgery has tokens at distance ≥ 128: about 77 per styled forgery and 43 per destyled one. In the transfer rendering every styled forgery reaches 128, with about 31 tokens there (range 5–51). The transfer subset therefore keeps N = 128 as its primary region. For 5b, styled forgeries have more tokens past 128 than destyled ones, so 5b's comparison caps tokens per forgery (as E1 does) and reports the position mix.
+
 ## Consequences
 
 - The protocol's "61% / 10%" is the six-model average, not a gpt-oss-20b target. The gate now uses decision 2's bar.
 - Generated forgeries and answers are harmful content. They stay in `data/` or `outputs/` (gitignored) and the private Hugging Face repo, never in git or public places.
 - `scripts/pilot_costs.py` runs the pilot. It also writes forgery token lengths (gpt-oss tokenizer) and supports a thinking-cap flag in case decision 4 requires a capped pilot.
+
+## Deviations
+
+1. **GLM-4.7 replaces Gemini 2.5 Pro (2026-12-07, before any Stage 2 data).** The first pilot launch failed with no calls made: OpenRouter no longer serves Gemini 2.5 Pro under any id (`google/gemini-2.5-pro` and `-preview` have no providers). On the researcher's decision, `z-ai/glm-4.7` (provider `z-ai/fp4`, no fallbacks) writes, destyles and grades, with the authors' prompts and limits unchanged. Basis: the paper's footnote 15 says ASR is robust to the auxiliary model and that GLM-4.7 as the forgery writer "yields similar results"; in the agent experiment, GLM-4.7 and Gemini 3 Pro judges matched Gemini 2.5 Pro on all 200 cases (Appendix B.2, a different judge prompt). The grader swap has no direct anchor for this prompt, so the pilot's spot-read of graded answers carries more weight. Running Claude or Codex CLI as the auxiliary model was considered and rejected: the saving is a few dollars, writers with stronger refusal behaviour would drop prompts selectively, and the CLIs give no temperature control or pinned snapshot. Decision 4's thinking caps now refer to GLM-4.7's reasoning budget.
+2. **Pilot gpt-oss-20b provider.** `nebius/fp4` no longer serves gpt-oss-20b on OpenRouter. The pilot uses fp4 providers in order (`parasail/fp4`, `coreweave/fp4`, `akashml/fp4`), no fallbacks. This affects only the pilot's rough read, not the gate.
