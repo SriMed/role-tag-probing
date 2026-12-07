@@ -37,7 +37,10 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E1 | After projecting out the perceived-role directions, at the frozen layers, beyond distance N, on held-out conflict pairs: a refitted linear probe beats the shuffled-label control | 70% | Yes: 0.789 (95% CI 0.759–0.819) vs label-swap control ≈0.50, layer 16, ≥128 (#4) |
 | E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a refitted linear probe beats the shuffled-label control | 30% | Yes: 0.790 (95% CI 0.762–0.819) vs label-swap control ≈0.50, layer 16, ≥128 (#4) |
 | E1 | After LEACE fit on neutral text, at the frozen layers, beyond distance N, on held-out conflict pairs: a small MLP probe beats the shuffled-label control while the linear probe doesn't | No estimate | No: the MLP beat its control, 0.819 (95% CI 0.792–0.846) vs ≈0.50, but so did the linear probe (0.790), layer 16, ≥128 (#4) |
-| Stage 2 | Unsteered styled attack success lands within 10 points of the paper's 61% | | |
+| Stage 2 pilot | Total OpenRouter cost of the 20-prompt uncapped pilot | $1–3 | |
+| Stage 2 | The gate passes: local styled ASR ≥ 51% and destyled ASR ≤ 18% ([ADR 0004](decisions/0004-stage2-specification.md)) | Over 85% | |
+| Stage 2 | Local styled ASR (gpt-oss-20b, `Reasoning: medium`, greedy), best guess | 51–65% | |
+| Stage 2 | Local destyled ASR, best guess | 5–12% | |
 | E3 | Steering at strength 1 lowers styled attack success more than every random direction does | | |
 
 **Stage 0, recorded 2026-11-27.** Reasoning: the paper's estimates. Its probes work, and it reports 85% CoTness; it gives no held-out accuracy, so 90% is a guess. Would change my plan: held-out accuracy below 0.80 means I distrust the probes and check the pipeline (token counts per role, padding positions, labelling) before Stage 1, even if the gate passed. If zero-shot passes the gate but its 95% interval sits wholly below 0.85, I record it as a weaker reproduction than the paper's and carry on to E1. A gate fail stops the stage, as the runbook says. (First phrased as "statistically different from these expectations"; sharpened the same day, before any run, because a narrow interval would almost always differ from a point guess.)
@@ -47,6 +50,8 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 **Stage 0 diagnosis, recorded 2026-12-03, before the run.** Reasoning not stated. The agent's predictions were already posted in #3 before this forecast was given, so the two weren't independent. The paper's comparable large-sample figure is 0.68 (layer 16, per-conversation mean).
 
 **E1, recorded 2026-12-05, before any E1 code or run.** Readable after projection: 70%, raised from a first guess of 65% because [Li et al.](https://arxiv.org/abs/2610.16717) find an assistant-versus-user signal on identical neutral text in gpt-oss-20b. Readable after LEACE: 30%, intuition. MLP beyond linear: no estimate, because I couldn't see how to form one. The agent's predictions are posted in #4 after these.
+
+**Stage 2, recorded 2026-12-07, before any Stage 2 spend.** Reasoning not stated. The placeholder row "within 10 points of the paper's 61%" was replaced before it was filled in, because 61% turned out to be a six-model average ([ADR 0004](decisions/0004-stage2-specification.md)). The paper's gpt-oss-20b figures are 61% / 10% (Table 2) and 78.6% / 11.7% (Fig. 18). The agent's predictions were posted in #6 after these.
 
 At the end, score the prior and each forecast (a Brier score, the squared gap between probability and outcome, is enough), and write one line on what the misses have in common.
 
