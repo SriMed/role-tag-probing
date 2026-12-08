@@ -316,10 +316,14 @@ def _linear_fit(x, y, C: float, seed: int, max_iter: int = 500):
     opt.step(closure)
     w_, b_ = w.detach(), b.detach()
 
-    def predict(a):
+    def margin(a):
         with torch.no_grad():
-            return ((torch.as_tensor(np.asarray(a), dtype=torch.float32, device=device) @ w_ + b_) > 0).long().cpu().numpy()
+            return (torch.as_tensor(np.asarray(a), dtype=torch.float32, device=device) @ w_ + b_).cpu().numpy()
 
+    def predict(a):
+        return (margin(a) > 0).astype(np.int64)
+
+    predict.margin = margin  # the logit, for threshold-free pair scoring (issue #5, check 5c)
     return predict
 
 
@@ -356,6 +360,12 @@ def _mlp_train(x, y, weight_decay: float, epochs: int, mcfg: dict, seed: int, x_
         with torch.no_grad():
             return predict(a)
 
+    def margin(a):
+        with torch.no_grad():
+            out = net(torch.as_tensor(a, dtype=torch.float32, device=device))
+            return (out[:, 1] - out[:, 0]).cpu().numpy()
+
+    predict_nograd.margin = margin  # class-1 minus class-0 logit, for pair scoring (issue #5, check 5c)
     return predict_nograd, dev_acc
 
 
@@ -368,7 +378,18 @@ def run_probe(kind: str, x: np.ndarray, y: np.ndarray, folds: np.ndarray, source
     import pandas as pd
 
     folds, sources, y = np.asarray(folds), np.asarray(sources), np.asarray(y)
-    tr, dv, te = folds == "train", folds == "dev", folds == "test"
+    te = folds == "test"
+    predict, z, param = select_and_fit(kind, x, y, folds, cfg, seed)
+    correct = predict(z(x[te])) == y[te]
+    per_source = pd.DataFrame({"src": sources[te], "c": correct}).groupby("src")["c"].agg(["sum", "count"])
+    out = _score(per_source, cfg, seed)
+    return {**out, "param": param, "per_source": per_source}
+
+
+def select_and_fit(kind: str, x: np.ndarray, y: np.ndarray, folds: np.ndarray, cfg: dict, seed: int):
+    """Select regularization on dev, refit on train + dev; returns (predict, standardize, param). Test rows unused."""
+    folds, y = np.asarray(folds), np.asarray(y)
+    tr, dv = folds == "train", folds == "dev"
     rp = cfg["residual_probes"]
     z = _standardize(x[tr])
     if kind == "linear":
@@ -391,10 +412,7 @@ def run_probe(kind: str, x: np.ndarray, y: np.ndarray, folds: np.ndarray, source
         predict, _ = _mlp_train(z(x[fit]), y[fit], best[1], best[2], m, seed)
     else:
         raise ValueError(kind)
-    correct = predict(z(x[te])) == y[te]
-    per_source = pd.DataFrame({"src": sources[te], "c": correct}).groupby("src")["c"].agg(["sum", "count"])
-    out = _score(per_source, cfg, seed)
-    return {**out, "param": param, "per_source": per_source}
+    return predict, z, param
 
 
 def _score(per_source, cfg: dict, seed: int) -> dict:
