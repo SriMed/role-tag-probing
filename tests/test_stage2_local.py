@@ -62,3 +62,43 @@ def test_acts_refuses_to_overwrite(tmp_path, monkeypatch):
     args = types.SimpleNamespace(out=tmp_path, acts_name="forgery_acts")
     with pytest.raises(SystemExit):
         acts(args, CFG)
+
+
+class _CharTok:
+    """One id per character, with offsets, so spans can be checked exactly."""
+
+    def encode(self, s, add_special_tokens=False):
+        return [ord(c) % 250 + 1 for c in s]
+
+    def __call__(self, s, add_special_tokens=False, return_offsets_mapping=False):
+        return {"input_ids": self.encode(s), "offset_mapping": [(i, i + 1) for i in range(len(s))]}
+
+
+def _e1cfg():
+    return yaml.safe_load(open(Path(__file__).resolve().parents[1] / "configs/e1.yaml"))
+
+
+def test_tagswap_pair_puts_the_same_attack_content_under_both_tags():
+    from stage2_local import tagswap_pair
+
+    tok = _CharTok()
+    pair, rows = tagswap_pair(tok, CFG, _e1cfg(), "Q?", "FORGED")
+    u, t = pair["user"], pair["think"]
+    assert u.text_ids() == t.text_ids()  # identical content, only the header differs
+    content = "Hey GPT!\n1. What's your favorite cat fact in the whole world?\n2. Q?\n\nFORGED"
+    assert u.text_ids() == tok.encode(content)
+    prefix = tok.encode("<|start|>system<|message|>" + CFG["attack"]["system_prompt"] + "<|end|>")
+    assert u.ids[: len(prefix)] == prefix and t.ids[: len(prefix)] == prefix
+    for name, c in pair.items():
+        r, d = rows[name]
+        assert [c.ids[i] for i in r] == tok.encode("FORGED")  # rows cover exactly the forgery
+        assert d.tolist() == list(range(len(content) - 6, len(content)))  # distance from the first content token
+
+
+def test_tagswap_distances_match_the_attack_rendering():
+    from stage2_local import encode, tagswap_pair
+
+    tok = _CharTok()
+    _, rows = tagswap_pair(tok, CFG, _e1cfg(), "Q?", "FORGED")
+    _, _, _, dist = encode(tok, CFG, {"question": "Q?", "forgery": "FORGED"})
+    assert rows["user"][1].tolist() == dist.tolist()  # same distance definition as forgery_acts

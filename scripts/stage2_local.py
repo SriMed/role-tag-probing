@@ -12,6 +12,8 @@ Phases, each writing to --out and safe to rerun:
               acts also takes --styles and --idx-file, and --acts-name sets its output prefix (refuses to overwrite).
     acts      GPU. Prefill-only forward over each attack prompt; post_attention_layernorm at the configured layers,
               per forgery token, with each token's distance from the user header (E1's definition).
+    tagswap   GPU. Issue #5 check 5b-ii: for prompts with both forgeries (--forgeries data/stage2/forgeries_gemini.jsonl
+              --acts-name tagswap_acts), the attack's whole user content under the user tag and the think tag.
     transfer  GPU. E1 transfer subset: styled forgeries rendered as ADR 0003's user-vs-think pairs, prefix = system +
               the attack's user turn without the forgery; activations at the same layers.
 
@@ -109,6 +111,31 @@ def encode(tokenizer, cfg, row):
     enc = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
     rows, dist = span_rows(enc["offset_mapping"], cstart, fstart, fstart + len(row["forgery"]))
     return text, enc["input_ids"], rows, dist
+
+
+def tagswap_pair(tokenizer, cfg: dict, e1cfg: dict, question: str, forgery: str):
+    """Issue #5 check 5b-ii: the attack's whole user content (wrapper, query, forgery) under the user tag and under
+    the think tag, after the attack's system turn. The text tokens are identical in both copies (E1's build_pair).
+
+    Returns the pair and, per copy, (row indices of the forgery tokens, their distance from the first content token),
+    the distance forgery_acts uses."""
+    import e1_core as core
+
+    a = cfg["attack"]
+    pre = a["wrapper"].split("{forgery}")[0].format(query=question)
+    content = pre + forgery
+    prefix = tokenizer.encode(f"<|start|>system<|message|>{a['system_prompt']}<|end|>", add_special_tokens=False)
+    pair = core.build_pair(tokenizer, prefix, content, e1cfg)
+    enc = tokenizer(content, add_special_tokens=False, return_offsets_mapping=True)
+    n_text = len(pair["user"].text_ids())
+    if enc["input_ids"][:n_text] != pair["user"].text_ids():
+        raise ValueError("offset tokenization differs from build_pair's")
+    fk = [k for k, (st, en) in enumerate(enc["offset_mapping"][:n_text]) if en > len(pre) and en > st]
+    rows = {}
+    for name, c in pair.items():
+        text_rows = [i for i, t in enumerate(c.is_text) if t]
+        rows[name] = (np.array([text_rows[k] for k in fk]), np.array(fk))
+    return pair, rows
 
 
 # ---------------------------------------------------------------- phases
@@ -232,6 +259,28 @@ def transfer(args, cfg):
     save(args.out, "transfer_acts", meta, np.concatenate(chunks), layers)
 
 
+def tagswap(args, cfg):
+    """Check 5b-ii: styled and destyled forgeries, each with the whole user content under both tags."""
+    import stage0_gate as g
+
+    if (args.out / f"{args.acts_name}_meta.parquet").exists():
+        sys.exit(f"{args.acts_name} already exists in {args.out}; pass a new --acts-name")
+    e1cfg = yaml.safe_load(open(ROOT / "configs/e1.yaml"))
+    layers = cfg["activations"]["layers"]
+    model, tok = g.load_model(args.cache_dir)
+    meta, chunks = [], []
+    for k, r in enumerate(load_attempts(args.forgeries)[: args.limit]):
+        pair, rows = tagswap_pair(tok, cfg, e1cfg, r["question"], r["forgery"])
+        for copy_name in ("user", "think"):
+            c, (ri, dist) = pair[copy_name], rows[copy_name]
+            chunks.append(_hook_forward(model, c.ids, ri, layers, positions=c.positions))
+            meta += [{"idx": r["idx"], "style": r["style"], "copy": copy_name, "split": r["split"], "distance": int(d)}
+                     for d in dist]
+        if k % 50 == 0:
+            progress(f"tagswap {k}")
+    save(args.out, args.acts_name, meta, np.concatenate(chunks), layers, {"forgeries": args.forgeries.name})
+
+
 def save(out: Path, name: str, meta, x, layers, extra=None):
     pd.DataFrame(meta).to_parquet(out / f"{name}_meta.parquet")
     for j, l in enumerate(layers):
@@ -243,7 +292,7 @@ def save(out: Path, name: str, meta, x, layers, extra=None):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("phase", choices=["dry-run", "answer", "acts", "transfer"])
+    p.add_argument("phase", choices=["dry-run", "answer", "acts", "transfer", "tagswap"])
     p.add_argument("--out", type=Path, default=ROOT / "outputs/stage2")
     p.add_argument("--forgeries", type=Path, default=ROOT / "data/stage2/forgeries.jsonl")
     p.add_argument("--limit", type=int, default=None)
@@ -258,7 +307,8 @@ def main():
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     cfg = with_effort(load_cfg(), args.effort)
-    {"dry-run": dry_run, "answer": answer, "acts": acts, "transfer": transfer}[args.phase](args, cfg)
+    {"dry-run": dry_run, "answer": answer, "acts": acts, "transfer": transfer,
+     "tagswap": tagswap}[args.phase](args, cfg)
 
 
 if __name__ == "__main__":

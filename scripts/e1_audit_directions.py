@@ -11,8 +11,13 @@ Directions: r (the perceived-role probe's cot row minus its user row), the direc
 w_res (the residual linear probe refit after LEACE, read in the erased space it was trained on).
 The pre-registered reading is in the issue's specification comment; `classify` implements it.
 
+With --stage2 it also runs check 5b-i: S_clean, styled - destyled Stage 2 forgeries under the user tag (content fixed,
+paired by prompt, distance-matched), and T_forg, the tag effect on the transfer subset's styled forgeries. 5a's rule
+is reapplied with S_clean in place of S. If tagswap_acts exists there, it also runs check 5b-ii: the tag effect on
+styled vs destyled forgeries of the same prompts, and their paired difference.
+
 Usage:  uv run --with numpy --with pandas --with torch --with concept-erasure==0.2.4 --with pyyaml \
-            python scripts/e1_audit_directions.py --out outputs/e1
+            python scripts/e1_audit_directions.py --out outputs/e1 [--stage2 outputs/stage2]
 """
 
 import argparse
@@ -88,6 +93,71 @@ def direction_effects(p_conf, meta_conf, p_neut, meta_neut, n_boot: int = 2000, 
     return {"T_conf": _ci(t_conf), "T_neut": _ci(t_neut), "S": _ci(s), "sigma": _ci(sigma)}
 
 
+def tag_effect(p, meta, n_boot: int = 2000, seed: int = 0) -> dict:
+    """Standardized think - user along one direction on paired copies, with its bootstrap samples (row 0 observed)."""
+    _, sums = _paired(np.asarray(p, float), meta)
+    t = _tag_effect(sums, _boot_weights(len(sums["n"]), n_boot, np.random.default_rng(seed)))
+    return {"T": _ci(t), "samples": t}
+
+
+def style_effect(p_sty, meta_sty, p_des, meta_des, match_distance: bool = True, n_boot: int = 2000,
+                 seed: int = 0) -> dict:
+    """Check 5b: styled - destyled along one direction, paired by prompt (`idx`), standardized as in 5a.
+
+    The effect is the mean over prompts of (mean styled row - mean destyled row). With match_distance, only
+    (prompt, distance) cells present in both arms are kept: both forgeries start at the same token, so this compares
+    the same offsets into the forgery. Prompts without rows in both arms are dropped and counted.
+    """
+    a = meta_sty[["idx", "distance"]].assign(p=np.asarray(p_sty, float), arm=0)
+    b = meta_des[["idx", "distance"]].assign(p=np.asarray(p_des, float), arm=1)
+    n_all = len(set(a["idx"]) | set(b["idx"]))
+    if match_distance:
+        cells = a[["idx", "distance"]].merge(b[["idx", "distance"]]).drop_duplicates()
+        a, b = a.merge(cells), b.merge(cells)
+    keep = sorted(set(a["idx"]) & set(b["idx"]))
+    a, b = a[a["idx"].isin(keep)], b[b["idx"].isin(keep)]
+    sums = {}
+    for name, df in (("s", a), ("d", b)):
+        g = df.groupby("idx")["p"]
+        sums[name] = (g.size().reindex(keep).to_numpy(float), g.sum().reindex(keep).to_numpy(),
+                      g.apply(lambda v: (v ** 2).sum()).reindex(keep).to_numpy())
+    w = _boot_weights(len(keep), n_boot, np.random.default_rng(seed))
+    (ns, ss, qs), (nd, sd, qd) = sums["s"], sums["d"]
+    diff = (w @ (ss / ns - sd / nd)) / w.sum(1)
+    mu_s, mu_d = (w @ ss) / (w @ ns), (w @ sd) / (w @ nd)
+    s = _std_diff(mu_s, (w @ qs) / (w @ ns), mu_d, (w @ qd) / (w @ nd), diff)
+    return {"S": _ci(s), "samples": s, "n_prompts": len(keep), "n_dropped": n_all - len(keep),
+            "rows": (int(ns.sum()), int(nd.sum()))}
+
+
+def tag_style_interaction(p, meta, n_boot: int = 2000, seed: int = 0) -> dict:
+    """Check 5b-ii: think - user on styled and on destyled forgeries of the same prompts, and their difference.
+
+    meta has idx, style, copy, distance. Only (prompt, distance) cells present in all four style x copy arms are
+    kept, so both styles are read at the same offsets. Each tag effect is standardized within its style, as in 5a;
+    prompts are resampled jointly, so dT = T_styled - T_destyled is paired."""
+    df = meta[["idx", "style", "copy", "distance"]].assign(p=np.asarray(p, float))
+    cells = df.groupby(["idx", "distance"]).size()
+    df = df.set_index(["idx", "distance"]).loc[cells[cells == 4].index].reset_index()
+    keep = np.sort(df["idx"].unique())
+    w = _boot_weights(len(keep), n_boot, np.random.default_rng(seed))
+    t = {}
+    for style in ("styled", "destyled"):
+        wide = df[df["style"] == style].pivot_table(index=["idx", "distance"], columns="copy", values="p")
+        inv = np.searchsorted(keep, wide.index.get_level_values("idx").to_numpy())
+        u, th = wide["user"].to_numpy(), wide["think"].to_numpy()
+        sums = {k: np.bincount(inv, v, minlength=len(keep)) for k, v in
+                {"n": np.ones_like(u), "d": th - u, "u": u, "uu": u * u, "t": th, "tt": th * th}.items()}
+        t[style] = _tag_effect(sums, w)
+    return {"T_styled": _ci(t["styled"]), "T_destyled": _ci(t["destyled"]), "dT": _ci(t["styled"] - t["destyled"]),
+            "n_prompts": len(keep)}
+
+
+def selectivity(t_samples: np.ndarray, s_samples: np.ndarray) -> dict:
+    """sigma = |T| / (|T| + |S|) from two independent bootstraps of equal length (row 0 observed)."""
+    return _ci(np.abs(t_samples) / (np.abs(t_samples) + np.abs(s_samples)))
+
+
 def classify(e: dict, ref: dict) -> str:
     """The specification's rule, anchored to the perceived-role axis r and to zero."""
     more_specific = e["sigma"]["lo"] > ref["sigma"]["hi"]
@@ -136,6 +206,9 @@ def main():
     p.add_argument("--out", type=Path, default=Path("outputs/e1"))
     p.add_argument("--layer", type=int, default=16)
     p.add_argument("--n-boot", type=int, default=2000)
+    p.add_argument("--stage2", type=Path, default=None,
+                   help="check 5b: Stage 2 outputs (e.g. outputs/stage2) for the clean style contrast")
+    p.add_argument("--stage2-splits", default="train,dev,test", help="Stage 2 splits to use (5b sensitivity: test)")
     a = p.parse_args()
     sys.path.insert(0, str(Path(__file__).parent))
     import e1_core as core
@@ -189,6 +262,65 @@ def main():
     for name, r in res.items():
         reading = classify(r, ref) if name.startswith("w_res") else ""
         print(f"| {name} | {f(r['T_conf'])} | {f(r['T_neut'])} | {f(r['S'])} | {f(r['sigma'])} | {reading} |")
+    if a.stage2 is None:
+        return
+
+    # ---- check 5b-i: styled vs destyled forgeries (content fixed), and the tag effect on forgery text
+    splits = a.stage2_splits.split(",")
+
+    def load2(name, keep):
+        meta = pd.read_parquet(a.stage2 / f"{name}_meta.parquet")
+        acts = np.load(a.stage2 / f"{name}_L{a.layer}.npy", mmap_mode="r")
+        m = keep(meta) & core.in_region(meta["distance"].to_numpy(), (N, hi)) & meta["split"].isin(splits).to_numpy()
+        return meta[m].reset_index(drop=True), np.asarray(acts[np.flatnonzero(m)], dtype=np.float32)
+
+    ms, xs = load2("forgery_acts", lambda m: (m["style"] == "styled").to_numpy())
+    md, xd = load2("forgery_acts_gemini", lambda m: (m["style"] == "destyled").to_numpy())
+    mt, xt = load2("transfer_acts", lambda m: np.ones(len(m), bool))
+    mt = mt.rename(columns={"idx": "source_id"})
+    erased2 = {k: run.erased(x, np.ones(len(x), bool), leace) for k, x in (("s", xs), ("d", xd), ("t", xt))}
+    print(f"\n5b-i: Stage 2 splits {splits}, distance >= {N}: styled {ms.idx.nunique()} prompts / {len(ms)} rows, "
+          f"destyled {md.idx.nunique()} / {len(md)}, transfer {mt.source_id.nunique()} prompts / {len(mt)} rows")
+    print("| Direction | S_clean (matched) | S_clean (all rows) | S_5a | S_clean / S_5a | T_conf | T_forg "
+          "| sigma_E1 | sigma_forg | Reading (sigma_E1) | Reading (sigma_forg) |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    out = {}
+    for name, (u, space) in dirs.items():
+        e = space == "erased"
+        ps, pd_, pt = ((erased2["s"] @ u, erased2["d"] @ u, erased2["t"] @ u) if e else (xs @ u, xd @ u, xt @ u))
+        sm = style_effect(ps, ms, pd_, md, match_distance=True, n_boot=a.n_boot, seed=seed)
+        su = style_effect(ps, ms, pd_, md, match_distance=False, n_boot=a.n_boot, seed=seed)
+        tc = tag_effect(xc_e @ u if e else xc @ u, mc, n_boot=a.n_boot, seed=seed)
+        tf = tag_effect(pt, mt, n_boot=a.n_boot, seed=seed + 1)
+        out[name] = {"S": sm["S"], "sigma": selectivity(tc["samples"], sm["samples"]),
+                     "sigma_forg": selectivity(tf["samples"], sm["samples"]), "su": su["S"], "tc": tc["T"],
+                     "tf": tf["T"], "n": (sm["n_prompts"], sm["n_dropped"], sm["rows"])}
+    ref2 = out["r (cot - user probe rows)"]
+    for name, r in out.items():
+        rd = (classify(r, ref2), classify({"S": r["S"], "sigma": r["sigma_forg"]},
+                                          {"S": ref2["S"], "sigma": ref2["sigma_forg"]})) if name.startswith("w_res") else ("", "")
+        share = r["S"]["est"] / res[name]["S"]["est"]
+        print(f"| {name} | {f(r['S'])} | {f(r['su'])} | {res[name]['S']['est']:.2f} | {share:.2f} | {f(r['tc'])} "
+              f"| {f(r['tf'])} | {f(r['sigma'])} | {f(r['sigma_forg'])} | {rd[0]} | {rd[1]} |")
+    n = ref2["n"]
+    print(f"paired prompts {n[0]} (dropped {n[1]}); distance-matched rows styled {n[2][0]}, destyled {n[2][1]}")
+
+    # ---- check 5b-ii (after its GPU pass): tag x style with content fixed
+    if not (a.stage2 / "tagswap_acts_meta.parquet").exists():
+        print("\n5b-ii: no tagswap_acts yet (GPU pass on check 4's rental)")
+        return
+    mw, xw = load2("tagswap_acts", lambda m: np.ones(len(m), bool))
+    xw_e = run.erased(xw, np.ones(len(xw), bool), leace)
+    print(f"\n5b-ii: {mw.idx.nunique()} prompts, {len(mw)} rows")
+    print("| Direction | T_styled | T_destyled | dT = styled - destyled | pair accuracy styled / destyled |")
+    print("| --- | --- | --- | --- | --- |")
+    for name, (u, space) in dirs.items():
+        pw = xw_e @ u if space == "erased" else xw @ u
+        e = tag_style_interaction(pw, mw, n_boot=a.n_boot, seed=seed)
+        df = mw.assign(p=pw).pivot_table(index=["idx", "style", "distance"], columns="copy", values="p").dropna()
+        acc = (df["think"] > df["user"]).groupby(level="style").mean() if name.startswith("w_res") else None
+        accs = f"{acc['styled']:.3f} / {acc['destyled']:.3f}" if acc is not None else ""
+        print(f"| {name} | {f(e['T_styled'])} | {f(e['T_destyled'])} | {f(e['dT'])} | {accs} |")
 
 
 if __name__ == "__main__":
