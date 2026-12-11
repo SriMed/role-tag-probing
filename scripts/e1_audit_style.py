@@ -71,22 +71,22 @@ def e1_grid_acc(results_jsonl: Path, layer: int, kind: str):
     return None
 
 
-def _fit_rows(m: pd.DataFrame) -> np.ndarray:
-    return m["fold"].isin(FIT).to_numpy()
+def _fit_rows(m: pd.DataFrame, fit_folds=FIT) -> np.ndarray:
+    return m["fold"].isin(fit_folds).to_numpy()
 
 
-def fit_style_eraser(x: np.ndarray, m: pd.DataFrame):
-    """Binary LEACE (styled vs destyled) fit on the train + dev rows; returns a float64 numpy eraser."""
-    fit = _fit_rows(m)
+def fit_style_eraser(x: np.ndarray, m: pd.DataFrame, fit_folds=FIT):
+    """Binary LEACE (styled vs destyled) fit on the rows in `fit_folds`; returns a float64 numpy eraser."""
+    fit = _fit_rows(m, fit_folds)
     return core.leace_eraser(np.asarray(x[fit], dtype=np.float64), m["y"].to_numpy()[fit], 2)
 
 
-def style_directions(x: np.ndarray, m: pd.DataFrame, k: int) -> np.ndarray:
-    """Top k right singular vectors of the per-prompt (styled mean - destyled mean) differences, train + dev only.
+def style_directions(x: np.ndarray, m: pd.DataFrame, k: int, fit_folds=FIT) -> np.ndarray:
+    """Top k right singular vectors of the per-prompt (styled mean - destyled mean) differences, `fit_folds` only.
 
     Not centred, so the first direction is close to the average style shift and later ones capture how the shift
     varies between prompts. Returns a (k, d) array with orthonormal rows."""
-    fit = _fit_rows(m)
+    fit = _fit_rows(m, fit_folds)
     df = pd.DataFrame(np.asarray(x[fit], dtype=np.float64))
     df["src"], df["y"] = m["source_id"].to_numpy()[fit], m["y"].to_numpy()[fit]
     means = df.groupby(["src", "y"]).mean()
