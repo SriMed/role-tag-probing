@@ -9,8 +9,8 @@ dev folds), labelled styled vs Gemini-destyled, so the tag is fixed and only sty
   perceived-role+pc{k}   the perceived-role eraser, then the top k directions of the per-prompt differences in mean
                          user-copy activation (styled minus destyled) projected out; k = 1, 4, 16, 64 (descriptive)
 
-For each erasure: gate 1, a linear style probe on the tagswap user copies (fit on train + dev, scored on test), must
-not beat its label-swap control; gate 2, the neutral positive control (E1's posctrl set) must still read the tag;
+For each erasure: gate 1, a linear style probe on the tagswap user copies (rows balanced by style within each
+prompt; fit on train + dev, scored on test), must not beat its label-swap control; gate 2, the neutral positive control (E1's posctrl set) must still read the tag;
 primary readout, fresh linear and MLP probes on E1's conflict pairs with E1's recipe and pair-level label-swap control,
 plus a paired bootstrap of the drop from E1's LEACE cell. If either gate fails for the primary erasure, the script
 stops before the primary readout. The primary erasure also gets 5d's tagswap readout. Layer 16, distance >= 128.
@@ -93,9 +93,25 @@ def tag_cell(kind: str, x: np.ndarray, meta: pd.DataFrame, cfg: dict) -> dict:
     return {"real": real, "control": ctrl, "beats_control": bool(core.beats_control(real, ctrl))}
 
 
+def balance_styles(m: pd.DataFrame, rng: np.random.Generator) -> np.ndarray:
+    """Mask keeping, per prompt, a seeded random min(n_styled, n_destyled) rows of each style."""
+    keep = np.zeros(len(m), bool)
+    for _, g in m.groupby("source_id"):
+        idx = [g.index[g["y"] == v].to_numpy() for v in (0, 1)]
+        n = min(len(i) for i in idx)
+        for i in idx:
+            keep[rng.choice(i, size=n, replace=False)] = True
+    return keep
+
+
 def style_gate(x: np.ndarray, m: pd.DataFrame, cfg: dict) -> dict:
-    """Linear style probe on user copies, with per-prompt label swaps as the control (gate 1)."""
+    """Linear style probe on user copies, with per-prompt label swaps as the control (gate 1).
+
+    Styled texts are longer, so rows are first balanced within each prompt: otherwise an always-"styled" probe
+    beats the label-swap control, whose flips mix the classes, without reading any style."""
     seed = cfg["conflict_set"]["prompts"]["seed"]
+    keep = balance_styles(m.reset_index(drop=True), np.random.default_rng(seed))
+    x, m = x[keep], m.reset_index(drop=True)[keep].reset_index(drop=True)
     copies = np.where(m["y"].to_numpy() == 1, "think", "user")  # reuse the pair-swap control: styled plays "think"
     real = core.run_probe("linear", x, m["y"].to_numpy(), m["fold"], m["source_id"], cfg, seed)
     ctrl = core.run_control("linear", x, copies, m["fold"].to_numpy(), m["source_id"].to_numpy(), cfg, seed)

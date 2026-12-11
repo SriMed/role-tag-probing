@@ -102,18 +102,35 @@ def _conflict(rng, tag_axis, n=48, n_tok=8, d=6):
     return np.concatenate(xs).astype(np.float32), pd.concat(rows, ignore_index=True)
 
 
-def _fixed_style(rng, n=40, d=6, n_tok=10):
-    """Style moves only axis 0."""
+def _fixed_style(rng, n=40, d=6, n_tok=10, n_destyled=None):
+    """Style moves only axis 0. Destyled texts are shorter when n_destyled < n_tok, as in Stage 2."""
     rows, xs = [], []
     for s, f in zip(range(n), _folds(n)):
         for st in ("styled", "destyled"):
-            x = rng.normal(size=(n_tok, d))
+            n_tok_st = n_tok if st == "styled" or n_destyled is None else n_destyled
+            x = rng.normal(size=(n_tok_st, d))
             if st == "styled":
                 x[:, 0] += 3.0
             xs.append(x)
             rows.append(pd.DataFrame({"source_id": str(s), "fold": f, "style": st, "y": int(st == "styled")},
-                                     index=range(n_tok)))
+                                     index=range(n_tok_st)))
     return np.concatenate(xs), pd.concat(rows, ignore_index=True)
+
+
+def test_balance_styles_keeps_equal_rows_per_prompt():
+    _, m = _fixed_style(np.random.default_rng(4), n_destyled=6)
+    keep = s6.balance_styles(m, np.random.default_rng(0))
+    counts = m[keep].groupby(["source_id", "y"]).size().unstack()
+    assert (counts[0] == 6).all() and (counts[1] == 6).all()
+
+
+def test_style_gate_is_not_fooled_by_more_styled_rows():
+    # After erasure nothing separates the styles, but 10 styled vs 5 destyled rows per prompt lets an
+    # always-"styled" probe score 0.67 while the label-swap control sits near 0.5.
+    rng, cfg = np.random.default_rng(5), _cfg()
+    xs, ms = _fixed_style(rng, n_destyled=5)
+    erase = s6.fit_style_eraser(xs, ms)
+    assert not s6.style_gate(erase(xs).astype(np.float32), ms, cfg)["beats_control"]
 
 
 def test_tag_on_the_style_axis_is_erased_and_tag_off_it_survives():
