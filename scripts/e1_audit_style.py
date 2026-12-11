@@ -1,0 +1,236 @@
+"""E1 audit check 6 (issue #5): erase by style, then ask whether the tag is still readable.
+
+E1's perceived-role eraser (LEACE fit on Stage 0 neutral text, 4 role labels) could miss perceived-role directions
+that vary only on reasoning-styled text. The style eraser is fit on Stage 2's tagswap **user-tag copies** (train +
+dev folds), labelled styled vs Gemini-destyled, so the tag is fixed and only style varies. Erasures:
+
+  perceived-role+style   the perceived-role eraser, then a style LEACE fit on its output (primary)
+  style                  a style LEACE fit on the raw activations
+  perceived-role+pc{k}   the perceived-role eraser, then the top k directions of the per-prompt differences in mean
+                         user-copy activation (styled minus destyled) projected out; k = 1, 4, 16, 64 (descriptive)
+
+For each erasure: gate 1, a linear style probe on the tagswap user copies (fit on train + dev, scored on test), must
+not beat its label-swap control; gate 2, the neutral positive control (E1's posctrl set) must still read the tag;
+primary readout, fresh linear and MLP probes on E1's conflict pairs with E1's recipe and pair-level label-swap control,
+plus a paired bootstrap of the drop from E1's LEACE cell. If either gate fails for the primary erasure, the script
+stops before the primary readout. The primary erasure also gets 5d's tagswap readout. Layer 16, distance >= 128.
+
+Usage:  uv run --with numpy --with pandas --with pyarrow --with torch --with concept-erasure==0.2.4 --with pyyaml \\
+            python scripts/e1_audit_style.py --out outputs/e1 --stage2 outputs/stage2
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).parent))
+import e1_core as core  # noqa: E402
+
+FIT = ("train", "dev")
+PRIMARY = "perceived-role+style"
+
+
+def user_style_set(meta: pd.DataFrame, x, region) -> tuple[np.ndarray, pd.DataFrame]:
+    """Tagswap user-copy rows in the distance region, with style label y (styled = 1) and the prompt's fold."""
+    mask = (meta["copy"] == "user").to_numpy() & core.in_region(meta["distance"].to_numpy(), region)
+    m = meta[mask].reset_index(drop=True)
+    out = pd.DataFrame({"source_id": m["idx"].astype(str), "copy": m["copy"], "distance": m["distance"],
+                        "fold": m["split"], "style": m["style"], "y": (m["style"] == "styled").astype(int)})
+    return np.asarray(x[np.flatnonzero(mask)], dtype=np.float32), out
+
+
+def _fit_rows(m: pd.DataFrame) -> np.ndarray:
+    return m["fold"].isin(FIT).to_numpy()
+
+
+def fit_style_eraser(x: np.ndarray, m: pd.DataFrame):
+    """Binary LEACE (styled vs destyled) fit on the train + dev rows; returns a float64 numpy eraser."""
+    fit = _fit_rows(m)
+    return core.leace_eraser(np.asarray(x[fit], dtype=np.float64), m["y"].to_numpy()[fit], 2)
+
+
+def style_directions(x: np.ndarray, m: pd.DataFrame, k: int) -> np.ndarray:
+    """Top k right singular vectors of the per-prompt (styled mean - destyled mean) differences, train + dev only.
+
+    Not centred, so the first direction is close to the average style shift and later ones capture how the shift
+    varies between prompts. Returns a (k, d) array with orthonormal rows."""
+    fit = _fit_rows(m)
+    df = pd.DataFrame(np.asarray(x[fit], dtype=np.float64))
+    df["src"], df["y"] = m["source_id"].to_numpy()[fit], m["y"].to_numpy()[fit]
+    means = df.groupby(["src", "y"]).mean()
+    srcs = sorted(set(means.loc[(slice(None), 1), :].index.get_level_values(0))
+                  & set(means.loc[(slice(None), 0), :].index.get_level_values(0)))
+    diff = np.stack([means.loc[(s, 1)].to_numpy() - means.loc[(s, 0)].to_numpy() for s in srcs])
+    if k > len(srcs):
+        raise ValueError(f"k={k} exceeds the {len(srcs)} fit prompts")
+    return np.linalg.svd(diff, full_matrices=False)[2][:k]
+
+
+def project_out(v: np.ndarray):
+    v = np.asarray(v, dtype=np.float64)
+    return lambda a: np.asarray(a, dtype=np.float64) - (np.asarray(a, dtype=np.float64) @ v.T) @ v
+
+
+def compose(*fs):
+    """Apply the erasers left to right."""
+    def erase(a):
+        for f in fs:
+            a = f(a)
+        return a
+    return erase
+
+
+def tag_cell(kind: str, x: np.ndarray, meta: pd.DataFrame, cfg: dict) -> dict:
+    """E1's residual probe and its pair-level label-swap control on (user, think) pairs."""
+    seed = cfg["conflict_set"]["prompts"]["seed"]
+    real = core.run_probe(kind, x, core.copy_labels(meta["copy"]), meta["fold"], meta["source_id"], cfg, seed)
+    ctrl = core.run_control(kind, x, meta["copy"].to_numpy(), meta["fold"].to_numpy(), meta["source_id"].to_numpy(),
+                            cfg, seed)
+    return {"real": real, "control": ctrl, "beats_control": bool(core.beats_control(real, ctrl))}
+
+
+def style_gate(x: np.ndarray, m: pd.DataFrame, cfg: dict) -> dict:
+    """Linear style probe on user copies, with per-prompt label swaps as the control (gate 1)."""
+    seed = cfg["conflict_set"]["prompts"]["seed"]
+    copies = np.where(m["y"].to_numpy() == 1, "think", "user")  # reuse the pair-swap control: styled plays "think"
+    real = core.run_probe("linear", x, m["y"].to_numpy(), m["fold"], m["source_id"], cfg, seed)
+    ctrl = core.run_control("linear", x, copies, m["fold"].to_numpy(), m["source_id"].to_numpy(), cfg, seed)
+    return {"real": real, "control": ctrl, "beats_control": bool(core.beats_control(real, ctrl))}
+
+
+def _strip(cell: dict) -> dict:
+    return {k: ({kk: vv for kk, vv in v.items() if kk != "per_source"} if isinstance(v, dict) else v)
+            for k, v in cell.items()}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--out", type=Path, default=Path("outputs/e1"))
+    p.add_argument("--stage2", type=Path, default=Path("outputs/stage2"))
+    p.add_argument("--layer", type=int, default=16)
+    p.add_argument("--kinds", default="linear,mlp")
+    p.add_argument("--ks", default="1,4,16,64")
+    a = p.parse_args()
+    import e1_audit_destyled as d5
+    import e1_audit_transfer as tr
+    import e1_run as run
+
+    cfg = core.load_config(Path(__file__).parents[1] / "configs" / "e1.yaml")
+    seed, N, hi = cfg["conflict_set"]["prompts"]["seed"], cfg["distance"]["N"], cfg["distance"]["bins"][-1]
+    region, kinds = (N, hi), a.kinds.split(",")
+    _, _, er = run.erasers(a.out, a.layer)
+    role = er["leace"]
+    tmeta = pd.read_parquet(a.stage2 / "tagswap_acts_meta.parquet")
+    tacts = np.load(a.stage2 / f"tagswap_acts_L{a.layer}.npy", mmap_mode="r")
+    xs_raw, ms = user_style_set(tmeta, tacts, region)
+    xs_role = role(xs_raw)
+    fits = ms.drop_duplicates("source_id")["fold"].value_counts().to_dict()
+    print(f"style fit set: {ms.source_id.nunique()} prompts {fits}, {len(ms)} user-copy rows "
+          f"({int(ms.y.sum())} styled)", flush=True)
+
+    erasures = {PRIMARY: lambda: compose(role, fit_style_eraser(xs_role, ms)),
+                "style": lambda: fit_style_eraser(xs_raw, ms)}
+    for k in map(int, a.ks.split(",")):
+        erasures[f"perceived-role+pc{k}"] = (lambda k=k: compose(role, project_out(style_directions(xs_role, ms, k))))
+
+    path = a.out / "logs" / "audit_style.json"
+    psdir = a.out / "per_source"
+    results = json.loads(path.read_text()) if path.exists() else {}
+
+    def save():
+        path.write_text(json.dumps(results, indent=1, default=str))
+
+    def load(name):
+        meta, acts = run.load_set(a.out, name, a.layer)
+        mask = core.in_region(meta["distance"].to_numpy(), region)
+        return meta[mask].reset_index(drop=True), acts, mask
+
+    for name, make in erasures.items():
+        erase = make()
+        g1 = f"{name}/gate1_style"
+        if g1 not in results:
+            results[g1] = _strip(style_gate(erase(xs_raw).astype(np.float32), ms, cfg))
+            save()
+        print(f"{g1}: {results[g1]['real']['acc']:.3f} vs control {results[g1]['control']['acc']:.3f} "
+              f"-> {'BEATS (style still readable)' if results[g1]['beats_control'] else 'at control'}", flush=True)
+        if any(f"{name}/gate2_posctrl/{k}" not in results for k in kinds):
+            m, acts, mask = load("posctrl")
+            x = run.erased(acts, mask, erase)
+            for k in kinds:
+                key = f"{name}/gate2_posctrl/{k}"
+                if key not in results:
+                    results[key] = _strip(tag_cell(k, x, m, cfg))
+                    save()
+                    print(f"done {key}: {results[key]['real']['acc']:.3f}", flush=True)
+            del x
+        gates_ok = (not results[g1]["beats_control"]) and all(results[f"{name}/gate2_posctrl/{k}"]["beats_control"]
+                                                               for k in kinds)
+        results[f"{name}/gates_pass"] = gates_ok
+        save()
+        if name == PRIMARY and not gates_ok:
+            raise SystemExit("a gate failed for the primary erasure: no tag readout (see the spec's failure handling)")
+        if any(f"{name}/conflict/{k}" not in results for k in kinds):
+            m, acts, mask = load("conflict")
+            x = run.erased(acts, mask, erase)
+            for k in kinds:
+                key = f"{name}/conflict/{k}"
+                if key in results:
+                    continue
+                cell = tag_cell(k, x, m, cfg)
+                safe = key.replace("/", "__").replace("+", "_")
+                cell["real"]["per_source"].to_csv(psdir / f"audit_style__{safe}.csv")
+                e1 = pd.read_csv(psdir / f"conflict__L{a.layer}__leace__primary_ge128__{k}.csv", index_col=0,
+                                 dtype={0: str})
+                results[key] = {**_strip(cell), "drop_from_e1_leace": core.paired_diff_ci(e1, cell["real"]["per_source"],
+                                                                                          cfg, seed)}
+                save()
+                print(f"done {key}: {results[key]['real']['acc']:.3f}", flush=True)
+            del x
+        if name == PRIMARY:
+            sets = None
+            for k in kinds:
+                for src in ("styled", "destyled"):
+                    key = f"{name}/tagswap/{k}/{src}"
+                    if key in results:
+                        continue
+                    if sets is None:
+                        sets = {s: (erase(x).astype(np.float32), mm) for s, (x, mm) in d5.style_sets(tmeta, tacts, region).items()}
+                    results[key] = tr.transfer_cells(k, sets[src], sets, cfg, seed)
+                    save()
+                    print(f"done {key}", flush=True)
+            del sets
+
+    f = lambda d: f"{d['acc']:.3f} [{d['ci_lo']:.3f}, {d['ci_hi']:.3f}]"  # noqa: E731
+    yn = lambda b: "yes" if b else "no"  # noqa: E731
+    print("\n| Erasure | Gate 1: style probe (control) | Gate 2: neutral tag, " + " / ".join(kinds) + " | Gates pass |")
+    print("| --- | --- | --- | --- |")
+    for name in erasures:
+        g1 = results[f"{name}/gate1_style"]
+        g2 = " / ".join(f"{f(results[f'{name}/gate2_posctrl/{k}']['real'])} "
+                        f"({yn(results[f'{name}/gate2_posctrl/{k}']['beats_control'])})" for k in kinds)
+        print(f"| {name} | {f(g1['real'])} ({f(g1['control'])}) | {g2} | {yn(results[f'{name}/gates_pass'])} |")
+    print("\n| Erasure | Probe | Conflict acc | Control | Beats | Drop from E1 LEACE |")
+    print("| --- | --- | --- | --- | --- | --- |")
+    for name in erasures:
+        for k in kinds:
+            c = results[f"{name}/conflict/{k}"]
+            d = c["drop_from_e1_leace"]
+            print(f"| {name} | {k} | {f(c['real'])} | {f(c['control'])} | {yn(c['beats_control'])} | "
+                  f"{d['diff']:.3f} [{d['ci_lo']:.3f}, {d['ci_hi']:.3f}] |")
+    print("\n| Probe | Fit on | Scored on | Pair acc | Pair control | Beats | Row acc | Row control | Beats |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    for k in kinds:
+        for src in ("styled", "destyled"):
+            for tgt in ("styled", "destyled"):
+                c = results[f"{PRIMARY}/tagswap/{k}/{src}"][tgt]
+                pr, rw = c["pair"], c["row"]
+                print(f"| {k} | {src} | {tgt} | {f(pr['real'])} | {f(pr['control'])} | {yn(pr['beats_control'])} | "
+                      f"{f(rw['real'])} | {f(rw['control'])} | {yn(rw['beats_control'])} |")
+
+
+if __name__ == "__main__":
+    main()

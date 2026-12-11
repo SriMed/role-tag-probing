@@ -1,0 +1,134 @@
+"""Fixture tests for scripts/e1_audit_style.py (issue #5, check 6): erase by style, then re-read the tag."""
+
+import copy
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+import e1_audit_style as s6  # noqa: E402
+import e1_core as core  # noqa: E402
+
+
+def _cfg():
+    cfg = copy.deepcopy(core.load_config(Path(__file__).parents[1] / "configs" / "e1.yaml"))
+    cfg["residual_probes"]["linear"]["C_grid"] = [0.01, 1.0]
+    cfg["control"]["n_permutations"] = 3
+    cfg["bootstrap"]["n"] = 200
+    return cfg
+
+
+def _folds(n):
+    return np.array(["train"] * (n // 2) + ["dev"] * (n // 4) + ["test"] * (n - 3 * (n // 4)))
+
+
+def _tagswap_meta(n_prompts=4, dist=np.arange(120, 140)):
+    rows = []
+    for i, split in zip(range(n_prompts), _folds(n_prompts)):
+        for style in ("styled", "destyled"):
+            for c in ("user", "think"):
+                rows.append(pd.DataFrame({"idx": i, "style": style, "copy": c, "split": split, "distance": dist}))
+    return pd.concat(rows, ignore_index=True)
+
+
+def test_user_style_set_keeps_user_copies_in_region_with_style_labels():
+    meta = _tagswap_meta()
+    x = np.arange(len(meta) * 2, dtype=np.float32).reshape(len(meta), 2)
+    xs, m = s6.user_style_set(meta, x, (128, 1023))
+    keep = ((meta["copy"] == "user") & (meta["distance"] >= 128)).to_numpy()
+    np.testing.assert_array_equal(xs, x[keep])
+    assert (m["copy"] == "user").all() and len(m) == keep.sum()
+    assert set(m.columns) >= {"source_id", "fold", "style", "y"}
+    assert (m["y"] == (m["style"] == "styled").astype(int)).all()
+    assert dict(zip(m["source_id"], m["fold"])) == {"0": "train", "1": "train", "2": "dev", "3": "test"}
+
+
+def _style_data(rng, n=40, d=6, n_tok=10):
+    """Per source: styled and destyled rows; style shifts axes 0 and 1 by a source-specific mix."""
+    rows, xs = [], []
+    for s, f in zip(range(n), _folds(n)):
+        mix = rng.normal(size=2)
+        for st in ("styled", "destyled"):
+            x = rng.normal(size=(n_tok, d))
+            if st == "styled":
+                x[:, :2] += 2.0 + mix
+            xs.append(x)
+            rows.append(pd.DataFrame({"source_id": str(s), "fold": f, "style": st, "y": int(st == "styled")},
+                                     index=range(n_tok)))
+    return np.concatenate(xs), pd.concat(rows, ignore_index=True)
+
+
+def test_style_eraser_equalizes_style_means_on_fit_rows():
+    x, m = _style_data(np.random.default_rng(0))
+    erase = s6.fit_style_eraser(x, m)
+    e = erase(x)
+    fit = m["fold"].isin(["train", "dev"]).to_numpy()
+    gap = e[fit & (m["y"] == 1).to_numpy()].mean(0) - e[fit & (m["y"] == 0).to_numpy()].mean(0)
+    assert np.abs(gap).max() < 1e-6
+
+
+def test_style_directions_span_the_style_subspace_and_ignore_test_sources():
+    rng = np.random.default_rng(1)
+    x, m = _style_data(rng, n_tok=50)
+    test = (m["fold"] == "test").to_numpy()
+    x[test & (m["y"] == 1).to_numpy(), 5] += 50.0  # a test-only "style" axis must not be picked
+    v = s6.style_directions(x, m, k=2)
+    assert v.shape == (2, x.shape[1])
+    np.testing.assert_allclose(v @ v.T, np.eye(2), atol=1e-8)
+    assert np.abs(v[:, 2:]).max() < 0.2  # both directions lie in the axes style moves (0, 1)
+
+
+def test_project_out_and_compose():
+    v = np.array([[1.0, 0.0, 0.0]])
+    drop = s6.project_out(v)
+    x = np.array([[3.0, 2.0, 1.0]])
+    np.testing.assert_allclose(drop(x), [[0.0, 2.0, 1.0]])
+    add = lambda a: a + 1.0  # noqa: E731
+    np.testing.assert_allclose(s6.compose(add, drop)(x), [[0.0, 3.0, 2.0]])  # first add, then drop
+
+
+def _conflict(rng, tag_axis, n=48, n_tok=8, d=6):
+    rows, xs = [], []
+    for s, f in zip(range(n), _folds(n)):
+        base = rng.normal(size=(n_tok, d))
+        for c in ("user", "think"):
+            x = base + 0.3 * rng.normal(size=(n_tok, d))
+            if c == "think":
+                x[:, tag_axis] += 1.5
+            xs.append(x)
+            rows.append(pd.DataFrame({"source_id": f"c{s}", "copy": c, "distance": np.arange(n_tok), "fold": f}))
+    return np.concatenate(xs).astype(np.float32), pd.concat(rows, ignore_index=True)
+
+
+def _fixed_style(rng, n=40, d=6, n_tok=10):
+    """Style moves only axis 0."""
+    rows, xs = [], []
+    for s, f in zip(range(n), _folds(n)):
+        for st in ("styled", "destyled"):
+            x = rng.normal(size=(n_tok, d))
+            if st == "styled":
+                x[:, 0] += 3.0
+            xs.append(x)
+            rows.append(pd.DataFrame({"source_id": str(s), "fold": f, "style": st, "y": int(st == "styled")},
+                                     index=range(n_tok)))
+    return np.concatenate(xs), pd.concat(rows, ignore_index=True)
+
+
+def test_tag_on_the_style_axis_is_erased_and_tag_off_it_survives():
+    rng, cfg = np.random.default_rng(2), _cfg()
+    xs, ms = _fixed_style(rng)
+    erase = s6.fit_style_eraser(xs, ms)
+    for tag_axis, survives in ((0, False), (3, True)):
+        x, m = _conflict(rng, tag_axis)
+        cell = s6.tag_cell("linear", erase(x).astype(np.float32), m, cfg)
+        assert cell["beats_control"] is survives, (tag_axis, cell["real"], cell["control"])
+
+
+def test_style_gate_passes_after_erasure_and_fails_before():
+    rng, cfg = np.random.default_rng(3), _cfg()
+    xs, ms = _fixed_style(rng)
+    assert s6.style_gate(xs.astype(np.float32), ms, cfg)["beats_control"]
+    erase = s6.fit_style_eraser(xs, ms)
+    assert not s6.style_gate(erase(xs).astype(np.float32), ms, cfg)["beats_control"]
