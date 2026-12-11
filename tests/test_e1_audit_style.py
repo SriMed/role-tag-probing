@@ -149,3 +149,27 @@ def test_style_gate_passes_after_erasure_and_fails_before():
     assert s6.style_gate(xs.astype(np.float32), ms, cfg)["beats_control"]
     erase = s6.fit_style_eraser(xs, ms)
     assert not s6.style_gate(erase(xs).astype(np.float32), ms, cfg)["beats_control"]
+
+
+def test_forgery_style_set_takes_styled_and_gemini_destyled_rows_for_shared_prompts():
+    def meta(styles, idxs):
+        return pd.concat([pd.DataFrame({"idx": i, "style": st, "split": sp, "distance": np.arange(126, 131)})
+                          for i, sp in idxs for st in styles], ignore_index=True)
+    ms = meta(("styled", "destyled"), [(0, "train"), (1, "test"), (9, "dev")])  # GLM-destyled rows must be dropped
+    md = meta(("destyled",), [(0, "train"), (1, "test"), (5, "train")])
+    xs = np.arange(len(ms), dtype=np.float32)[:, None] * np.ones((1, 3), np.float32)
+    xd = 1000 + np.arange(len(md), dtype=np.float32)[:, None] * np.ones((1, 3), np.float32)
+    x, m = s6.forgery_style_set(ms, xs, md, xd, (128, 1023))
+    assert set(m["source_id"]) == {"0", "1"} and (m["distance"] >= 128).all()
+    assert len(m) == 2 * 2 * 3  # 2 shared prompts x 2 styles x 3 distances
+    assert (m["y"] == (m["style"] == "styled").astype(int)).all()
+    assert (x[m["y"].to_numpy() == 0] >= 1000).all() and (x[m["y"].to_numpy() == 1] < 1000).all()
+    assert dict(zip(m["source_id"], m["fold"])) == {"0": "train", "1": "test"}
+
+
+def test_e1_grid_acc_reads_the_leace_cell(tmp_path):
+    p = tmp_path / "results.jsonl"
+    p.write_text('{"key": "conflict/L8/leace/primary (>=128)/linear", "real": {"acc": 0.7, "ci_lo": 0.6, "ci_hi": 0.8}}\n'
+                 '{"key": "conflict/L8/none/primary (>=128)/linear", "real": {"acc": 0.9}}\n')
+    assert s6.e1_grid_acc(p, 8, "linear")["acc"] == 0.7
+    assert s6.e1_grid_acc(p, 12, "linear") is None

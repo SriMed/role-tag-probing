@@ -14,6 +14,7 @@ prompt; fit on train + dev, scored on test), must not beat its label-swap contro
 primary readout, fresh linear and MLP probes on E1's conflict pairs with E1's recipe and pair-level label-swap control,
 plus a paired bootstrap of the drop from E1's LEACE cell. If either gate fails for the primary erasure, the script
 stops before the primary readout. The primary erasure also gets 5d's tagswap readout. Layer 16, distance >= 128.
+`--layer-grid 8,12,16,20` instead runs a descriptive version of the primary erasure at each layer (see layer_grid).
 
 Usage:  uv run --with numpy --with pandas --with pyarrow --with torch --with concept-erasure==0.2.4 --with pyyaml \\
             python scripts/e1_audit_style.py --out outputs/e1 --stage2 outputs/stage2
@@ -41,6 +42,33 @@ def user_style_set(meta: pd.DataFrame, x, region) -> tuple[np.ndarray, pd.DataFr
     out = pd.DataFrame({"source_id": m["idx"].astype(str), "copy": m["copy"], "distance": m["distance"],
                         "fold": m["split"], "style": m["style"], "y": (m["style"] == "styled").astype(int)})
     return np.asarray(x[np.flatnonzero(mask)], dtype=np.float32), out
+
+
+def forgery_style_set(meta_s: pd.DataFrame, x_s, meta_d: pd.DataFrame, x_d, region) -> tuple[np.ndarray, pd.DataFrame]:
+    """Styled rows of Stage 2's `forgery_acts` plus Gemini-destyled rows of `forgery_acts_gemini`, for prompts in both.
+
+    Both sets hold each attack's forgery in its user message (user tag), so only style varies. Used by the layer grid,
+    because the tagswap activations exist only at layer 16."""
+    shared = set(meta_s.loc[meta_s["style"] == "styled", "idx"]) & set(meta_d["idx"])
+    parts = []
+    for meta, x, style in ((meta_s, x_s, "styled"), (meta_d, x_d, "destyled")):
+        mask = ((meta["style"] == style) & meta["idx"].isin(shared)).to_numpy() & core.in_region(
+            meta["distance"].to_numpy(), region)
+        m = meta[mask].reset_index(drop=True)
+        parts.append((np.asarray(x[np.flatnonzero(mask)], dtype=np.float32),
+                      pd.DataFrame({"source_id": m["idx"].astype(str), "distance": m["distance"], "fold": m["split"],
+                                    "style": style, "y": int(style == "styled")})))
+    return np.concatenate([p[0] for p in parts]), pd.concat([p[1] for p in parts], ignore_index=True)
+
+
+def e1_grid_acc(results_jsonl: Path, layer: int, kind: str):
+    """E1's LEACE cell (distance >= 128) at one layer, from its results.jsonl, or None."""
+    key = f"conflict/L{layer}/leace/primary (>=128)/{kind}"
+    for line in Path(results_jsonl).read_text().splitlines():
+        r = json.loads(line)
+        if r.get("key") == key:
+            return r["real"]
+    return None
 
 
 def _fit_rows(m: pd.DataFrame) -> np.ndarray:
@@ -123,6 +151,55 @@ def _strip(cell: dict) -> dict:
             for k, v in cell.items()}
 
 
+def layer_grid(a, cfg: dict) -> None:
+    """Descriptive (exploratory): the primary erasure at each listed layer, with the style eraser fit on
+    `forgery_acts` styled vs `forgery_acts_gemini` destyled (train + dev prompts). Gate 1 runs; gate 2 can't, as the
+    neutral positive-control activations exist only at layer 16. Compared with E1's descriptive LEACE cell."""
+    import e1_run as run
+
+    seed, N, hi = cfg["conflict_set"]["prompts"]["seed"], cfg["distance"]["N"], cfg["distance"]["bins"][-1]
+    region, kinds = (N, hi), a.kinds.split(",")
+    path = a.out / "logs" / "audit_style_layers.json"
+    results = json.loads(path.read_text()) if path.exists() else {}
+    ms = pd.read_parquet(a.stage2 / "forgery_acts_meta.parquet")
+    md = pd.read_parquet(a.stage2 / "forgery_acts_gemini_meta.parquet")
+    for layer in map(int, a.layer_grid.split(",")):
+        if all(f"L{layer}/conflict/{k}" in results for k in kinds):
+            continue
+        x, m = forgery_style_set(ms, np.load(a.stage2 / f"forgery_acts_L{layer}.npy", mmap_mode="r"), md,
+                                 np.load(a.stage2 / f"forgery_acts_gemini_L{layer}.npy", mmap_mode="r"), region)
+        role = run.erasers(a.out, layer)[2]["leace"]
+        x_role = role(x)
+        erase = compose(role, fit_style_eraser(x_role, m))
+        print(f"L{layer}: style fit set {m.source_id.nunique()} prompts, {len(m)} rows ({int(m.y.sum())} styled)",
+              flush=True)
+        if f"L{layer}/gate1_style" not in results:
+            results[f"L{layer}/gate1_style"] = _strip(style_gate(erase(x).astype(np.float32), m, cfg))
+            path.write_text(json.dumps(results, indent=1, default=str))
+        g = results[f"L{layer}/gate1_style"]
+        print(f"L{layer}/gate1_style: {g['real']['acc']:.3f} vs control {g['control']['acc']:.3f}", flush=True)
+        meta, acts = run.load_set(a.out, "conflict", layer)
+        mask = core.in_region(meta["distance"].to_numpy(), region)
+        xc, mc = run.erased(acts, mask, erase), meta[mask].reset_index(drop=True)
+        for k in kinds:
+            key = f"L{layer}/conflict/{k}"
+            if key not in results:
+                results[key] = {**_strip(tag_cell(k, xc, mc, cfg)), "e1_leace": e1_grid_acc(a.out / "results.jsonl", layer, k)}
+                path.write_text(json.dumps(results, indent=1, default=str))
+                print(f"done {key}: {results[key]['real']['acc']:.3f}", flush=True)
+        del xc, x, x_role
+    f = lambda d: f"{d['acc']:.3f} [{d['ci_lo']:.3f}, {d['ci_hi']:.3f}]"  # noqa: E731
+    print("\n| Layer | Gate 1: style probe (control) | Probe | Conflict acc | Control | Beats | E1 LEACE acc |")
+    print("| --- | --- | --- | --- | --- | --- | --- |")
+    for layer in map(int, a.layer_grid.split(",")):
+        g = results[f"L{layer}/gate1_style"]
+        for k in kinds:
+            c = results[f"L{layer}/conflict/{k}"]
+            e1 = c["e1_leace"]
+            print(f"| {layer} | {f(g['real'])} ({f(g['control'])}) | {k} | {f(c['real'])} | {f(c['control'])} | "
+                  f"{'yes' if c['beats_control'] else 'no'} | {f(e1) if e1 else 'n/a'} |")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, default=Path("outputs/e1"))
@@ -130,12 +207,15 @@ def main():
     p.add_argument("--layer", type=int, default=16)
     p.add_argument("--kinds", default="linear,mlp")
     p.add_argument("--ks", default="1,4,16,64")
+    p.add_argument("--layer-grid", default=None, help="descriptive mode only, e.g. 8,12,16,20 (see layer_grid)")
     a = p.parse_args()
+    cfg = core.load_config(Path(__file__).parents[1] / "configs" / "e1.yaml")
+    if a.layer_grid:
+        return layer_grid(a, cfg)
     import e1_audit_destyled as d5
     import e1_audit_transfer as tr
     import e1_run as run
 
-    cfg = core.load_config(Path(__file__).parents[1] / "configs" / "e1.yaml")
     seed, N, hi = cfg["conflict_set"]["prompts"]["seed"], cfg["distance"]["N"], cfg["distance"]["bins"][-1]
     region, kinds = (N, hi), a.kinds.split(",")
     _, _, er = run.erasers(a.out, a.layer)
