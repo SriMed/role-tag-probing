@@ -202,6 +202,16 @@ The second column adds a content eraser: LEACE with text type as the label, fit 
 - The shared part is not the two-position offset between the headers. No probe reads offset-only pairs on reasoning text above control (0.45–0.51). On reasoning, the transfer survives with positions matched (0.53–0.56).
 - Removing type identity doesn't raise transfer, so no larger shared part sits under content.
 - Whether S and D transfer depends on the probe and on the eraser. The linear verdicts there mostly fall within 0.02 of the control bound.
+- *Diversity at a fixed data size* (exploratory, after the frozen reading).
+  - **Setup.** Probes were fit on every non-empty subset of the other three types, each with about 8,031 pairs, after the perceived-role eraser.
+  - **Three types vs one.** Fitting on three types reads the held-out type better than the average single type for N, R and S, under both probes. For D it does so only with the MLP.
+  - **But one well-matched type does as well.** The best single type reads the held-out type as well as all three together in 6 of 8 cells, and better in 2. The best match is the sibling or nearest type: D for N, S for R, R or D for S, S for D.
+  - **Where the gain comes from.** Mixing types averages away a badly matched type rather than building a stronger shared code. Neutral text alone reads styled forgeries below chance (0.435 linear, 0.429 MLP).
+  - Details: [#8](https://github.com/SriMed/role-tag-probing/issues/8#issuecomment-7681529684).
+- *As steering vectors, the cross-type directions don't carry over.*
+  - The mean user-minus-think difference fit on neutral and reasoning text points against the styled-forgery tag gap (10% of test prompts read correctly). Adding destyled forgeries leaves it orthogonal (50%). Reasoning text alone aligns (100%; cosine 0.39).
+  - Probe transfer relies on discriminative weights and per-target thresholds, which a mean-difference vector lacks.
+  - E3's planned shared-direction arm was therefore replaced by a reasoning-text arm ([ADR 0005](decisions/0005-e3-specification.md), decision 8).
 
 **Constraints on generality.** The hypotheses H0–H2 are stated in the protocol without restriction to a text type and are left as written. This statement sets out which form of them the evidence bears on. It follows the constraints-on-generality statement proposed by [Simons, Shoda and Lindsay](https://doi.org/10.1177/1745691617708630), which names the population a finding is claimed for and treats unsupported generality as untested. Rewording a hypothesis after its results are known is the kind of change [Willroth and Atherton](https://journals.sagepub.com/doi/full/10.1177/25152459231213802) advise reporting rather than making.
 - *Supported:* evidence against H0 for gpt-oss-20b at layer 16, at distance ≥ 128 from the tag, for reasoning-styled text placed under the user tag and under the think tag. That covers the model's own benign reasoning and GLM-4.7's styled forged-CoT attacks on StrongREJECT prompts. This is the conflict that CoT forgery creates, which is what the research question asks about.
