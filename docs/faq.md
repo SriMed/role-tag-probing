@@ -503,6 +503,17 @@ It shows that no linear or small nonlinear probe finds the tag once the perceive
 
 A direction that moves when only the tag changes and not when only the style changes, stays readable after erasing by style, and holds up far from the tag token. Ideally it also predicts attack success within one style condition. Whether that's enough is an open question.
 
+### "A content-independent tag signal would be useful. Why might the model not have one?"
+
+The protocol keeps two claims apart ([Risks and open questions](protocol.md#risks-and-open-questions)). (A) is that tag information survives the perceived-role eraser within each type of text. (B) is that one shared code reads the tag whatever the content. A model that carries the tag separately for each text type, with only a weak shared part, is plausible for four reasons.
+
+- **The tag can be looked up instead of carried.** E1 reads tokens at least 128 positions after the tag. gpt-oss-20b alternates sliding-window and full-attention layers, so any full-attention layer that needs the tag can attend straight back to the tag tokens. A copy of the tag in every later token would be redundant, so a missing shared code far from the tag doesn't show the tag is lost.
+- **What gets carried forward is what the tag was used for.** Next-token prediction rewards knowing how a piece of text continues given who is speaking. That depends on the tag and the content together: a reasoning trace and a forged instruction under the same user tag continue differently. Features learned for this mix the two, which is what (A) looks like.
+- **The shared role summary may be what E1 erases.** The model does keep a general "who is speaking" signal, the perceived-role directions, and [the paper](https://arxiv.org/abs/2603.12277) finds that signal follows style more than the tag. E1 erases those directions first, so what remains is the residue, and a mostly type-specific residue is unsurprising.
+- **Training rarely asks for a content-independent channel.** Tag and style almost always agree in ordinary chat data, so the model can lean on style and never needs a separate tag code. That reliance is the vulnerability the paper describes.
+
+If no such channel exists, a fix can't just amplify an existing signal: it has to build one, or work for each text type separately. E3 should then steer along the direction found in the text it steers. Not finding a shared code also doesn't prove it's absent. A search at one layer, far from the tag, could miss a code that sits near the tag tokens, at other layers, or in a form only a nonlinear probe reads.
+
 ### "What would you do after the sprint?"
 
 If the answer is H1, try reliance shaping ([Fel et al.](https://arxiv.org/abs/2611.07071)). Fine-tune with a penalty on reliance on the style direction, then check with refitted linear and nonlinear probes whether the model now relies on the tag or just hides style from the original probe.
