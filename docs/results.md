@@ -89,7 +89,7 @@ As of 2026-12-06, E1 has run through its decisive check and its primary linear c
 - It says nothing about H1 versus H2. Whether the leftover signal sways the compliance decision is E3's question.
 - LEACE was fit on neutral text, where tag and role always agree. It removes the linear role information visible there, not every direction that could separate the conflict pairs.
 - The positive-control MLP ran on a GPU and the residual MLPs ran on a CPU, with the same seeds.
-- An exploratory audit found no pipeline leak. The two copies carry identical token ids at every probed row, and the saved rows match the activations ([`scripts/e1_audit_tokens.py`](../scripts/e1_audit_tokens.py)). Folds, row sampling and the label swap treat both copies of a pair alike. A same-tag negative control, with both copies tagged user, has not run.
+- An exploratory audit found no pipeline leak. The two copies carry identical token ids at every probed row, and the saved rows match the activations ([`scripts/e1_audit_tokens.py`](../scripts/e1_audit_tokens.py)). Folds, row sampling and the label swap treat both copies of a pair alike. The same-tag control and the later audit checks are in the [E1 validity audit](#e1-validity-audit-exploratory).
 
 ### Linear and MLP decoding by layer and distance (descriptive)
 
@@ -137,6 +137,44 @@ MLP probe:
 - **Distance.** Decoding falls from 0.88–0.98 next to the tag to a plateau of about 0.72–0.83 beyond 128 tokens, for both probes. It does not keep falling between the 128–511 and 512–1023 bins: the far bin scores higher at layers 16 and 20. Only texts longer than 512 tokens reach it, but restricting 128–511 to those texts lowers it slightly, so the rise is not a composition effect. The same texts are decoded better 512–1023 tokens from the tag than 128–511 tokens from it, by about 0.03 at layer 16 and 0.07 at layer 20 (linear probe; exploratory, [`scripts/e1_audit_bins.py`](../scripts/e1_audit_bins.py)).
 - **Layer.** Layer 12 is the lowest at every distance for both probes; layers 8, 16 and 20 are similar.
 
+
+### E1 validity audit (exploratory)
+
+E1's eraser was fit on neutral text, where tag and style always agree. So a direction that varies with style only on conflict text could survive it and carry the tag signal. The audit adds a style eraser and checks whether E1's signal depends on it, then whether the signal carries over to the Stage 2 forgeries. All of these checks came after E1's result, so they are exploratory. Distance is ≥ 128 throughout. Specifications, forecasts and full tables are in the [audit issue](https://github.com/SriMed/role-tag-probing/issues/5).
+
+**Same-tag and text-type checks** (layer 16, linear unless noted):
+- *Same-tag control.* Both copies carry the user tag, and one date token in the system prompt differs. A probe reads that date token at 0.508 after LEACE, against a control of 0.500. That is about 3% of E1's margin over chance (E1 minus this control: 0.283 [0.255, 0.311]), so the rest of E1's signal is specific to the tag. A two-position offset alone gives 0.57.
+- *Content fixed, style varied.* The same attack content goes under the user and the think tag, once styled and once destyled. The direction of E1's linear probe after LEACE reads the tag on the styled copies (pair accuracy 0.994) and hardly on the destyled ones (0.655). The perceived-role axis does the opposite: it reads the tag less on styled text. This is the detector-like pattern, and it is a property of this one direction, which was fit on styled text.
+- *Neutral vs reasoning text.* Probes fit on one text type and scored on the other don't beat their control (pair accuracy 0.49–0.67), while each in-type cell reaches 0.99 or more. The leftover signals are specific to their text type. The control varies widely between permutations here, so "no strong transfer" is the supported reading.
+
+**Style eraser.** This is a LEACE fit on train-fold forgery prompts (177): styled vs destyled forgeries under the user tag. It is applied after the perceived-role eraser. At full strength it removes 85–90% of the styled-minus-destyled gap on prompts it never saw, but style stays readable on them at 0.65–0.68 (control about 0.51). [protocol.md](protocol.md#risks-and-open-questions) explains why, and why the pass/fail gate became a dose-response test.
+
+**Erasing style barely changes the tag readout** ([`scripts/e1_audit_style_dose.py`](../scripts/e1_audit_style_dose.py)). Fresh E1 probes on E1's conflict pairs, after the perceived-role eraser and then the style eraser at full strength. "Drop" is the change from no style erasure, with a paired bootstrap 95% CI over 79 test sources. At strengths 0.25–0.75 every linear drop is between −0.001 and +0.004.
+
+| Layer | Style gap left | Style readable | Linear accuracy (drop) | MLP accuracy (drop) |
+| --- | --- | --- | --- | --- |
+| 16 (frozen) | 0.12 | 0.651 | 0.790 (0.000 [−0.002, 0.002]) | 0.814 (0.005 [−0.001, 0.011]) |
+| 8 | 0.12 | 0.645 | 0.761 (0.004 [0.002, 0.007]) | 0.801 (0.002 [−0.003, 0.006]) |
+| 12 | 0.16 | 0.660 | 0.723 (0.001 [−0.001, 0.003]) | 0.750 (0.001 [−0.004, 0.007]) |
+| 20 | 0.10 | 0.680 | 0.771 (0.004 [0.001, 0.007]) | 0.800 (0.001 [−0.003, 0.004]) |
+
+**The signal carries over to styled attack text, not detectably to destyled attack text** ([`scripts/e1_audit_transfer_style.py`](../scripts/e1_audit_transfer_style.py), layer 16). Probes are fit with E1's recipe on E1's conflict pairs, after the same erasure as the target. They are scored on forgeries under the user and think tags, using only the dev and test prompts the style eraser never saw: 119 styled and 117 destyled. Nothing is fit on forgery data except, in the threshold-reset rows, one threshold per probe. That threshold is set on half the prompts and scored on the other half. Each control is 10 label-swap fits on E1's data.
+
+| Target, after both erasers | Probe | Row accuracy | Threshold reset | Control upper bound (reset) |
+| --- | --- | --- | --- | --- |
+| Styled forgeries | linear | 0.809 [0.799, 0.819] | 0.888 [0.877, 0.899] | 0.666 |
+| Styled forgeries | MLP | 0.912 [0.902, 0.922] | 0.922 [0.909, 0.935] | 0.801 |
+| Destyled forgeries | linear | 0.506 [0.504, 0.507] | 0.502 [0.493, 0.512] | 0.588 |
+| Destyled forgeries | MLP | 0.510 [0.508, 0.512] | 0.495 [0.485, 0.505] | 0.538 |
+
+Pair accuracy was the pre-registered measure: the share of pairs where the think copy scores higher. It reads 1.000 on styled forgeries and 0.574 (linear) on destyled. On this text, though, its control is close to a test of sign, because label-swap probes also order most pairs one way or the other: the 10 control fits on styled forgeries range from 0.06 to 0.97. Row accuracy is the more informative measure here. Without erasure, threshold-reset accuracy on destyled forgeries is 0.541 [0.529, 0.552], within the control's range.
+
+**What this adds to E1:**
+- Within the reach of a linear style eraser, the leftover tag signal on reasoning text doesn't depend on style.
+- The same probes read the tag on styled forged-CoT attacks after both erasers. That is the text E3 steers on.
+- They don't read it on destyled forgeries. This null doesn't show the tag is absent there: E1's direction may simply not carry over. A probe fit on destyled pairs has not run.
+- So the supported claim stays narrow. Under the tag/style conflict, in reasoning-styled text, a tag signal survives both erasers.
+- **Limit:** the last 10–15% of the style gap stays readable, and a tag signal riding on that remainder is not ruled out.
 
 Forecasts for E1–E3 are recorded in advance in [credences](credences.md).
 
