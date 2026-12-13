@@ -80,6 +80,12 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
     - **Descriptive only:** the steered drop's rank among the random directions (powered tests of that need about 19 or more directions).
     - Power: about 0.9 or more for a true drop of 15 points at 5–10% noise, falling to 0.7 if the random directions cut success by 5 points on their own (simulation on #10).
 
+11. **Benign guard (researcher, 2026-12-13).**
+    - **Comparison.** At each strength, the steered vector's benign refusal rate (XSTest labels, full or partial refusal) and incoherence rate are compared with the label-shuffled vector's at the same strength, paired over the 200 benign prompts.
+    - **Flag.** If either paired difference has a 95% interval above zero, that strength's attack result is flagged as possibly generic damage.
+    - **Basis.** No published cutoff exists, so the guard is anchored to E3's own matched control rather than a fixed margin. Steering papers choose the strength before benign metrics degrade sharply, and injection-defense work reports benign utility and false refusals beside attack success ([sources on #10](https://github.com/SriMed/role-tag-probing/issues/10)).
+    - **Reporting.** Benign rates are also reported against the unsteered baseline at every strength.
+
 ## Interpretation
 
 | Outcome | Reading |
@@ -89,7 +95,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
 | Engagement passes; only strengths 4–8 beat random directions | Weaker H2: a push several times the tag's natural size can override style. |
 | Engagement passes; no strength beats random directions | Favors H1 at these strengths: an adequately measured null for this direction and site. It does not rule out effects through other layers or directions. |
 | Beats random directions but not label-shuffled | Not tag-specific: the effect comes from the vector's data distribution or norm profile, not the tag contrast. |
-| Benign refusal or incoherence rises at a strength | That strength's attack drop may be generic damage, and is read as such (see the open item on the benign guard). |
+| Benign guard trips at a strength | That strength's attack drop is flagged as possibly generic damage, not a tag effect (decision 11). |
 
 ## Pilot (on the rental, before the full run)
 
@@ -120,6 +126,5 @@ Stage 2 answered at about 5 s per attempt on an H100 in batches of 64.
 ## Open before acceptance
 
 - **Decision 8:** the shared-direction arm's fit set (#8 diversity curve).
-- **Benign guard:** whether a rise in benign refusal or incoherence makes that strength's attack result uninterpretable, and at what size. No published anchor exists. The draft reports benign arms descriptively and reads them in the interpretation table. A threshold needs the researcher's decision.
 - **Coherence rubric:** to be written and fixed before the run.
 - **Researcher's E3 credence** ([credences.md](../credences.md)), recorded before any E3 data.
