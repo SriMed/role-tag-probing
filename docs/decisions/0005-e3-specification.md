@@ -1,0 +1,125 @@
+# ADR 0005: E3 specification (steering along the post-erasure tag direction)
+
+- **Status:** draft, 2026-12-13, before any E3 code or data. Decisions 1–10 are the researcher's. It becomes accepted once the open items below are settled and the researcher's E3 credence is recorded.
+- **Issue:** #10
+- **Config:** a `configs/e3.yaml` will hold every value below. A run that changes one of them is exploratory.
+
+## Context
+
+E3 is the only experiment that bears on H1 versus H2 ([protocol](../protocol.md#scientific-case)). H1 says a separate tag signal survives but boosting it doesn't sway compliance. H2 says the signal can sway compliance even though style usually wins. E3 adds the tag signal that survives the perceived-role eraser back onto forged-CoT tokens, and measures whether attack success falls.
+
+**Inputs.**
+- Stage 2's attacks: 294 prompts with a styled forgery, styled attack success 70.8%, destyled forgeries by Gemini 3.1 Pro ([results](../results.md); [ADR 0004](0004-stage2-specification.md)).
+- Their user-vs-think tag-pair activations at layer 16 (`outputs/stage2/tagswap_acts_L16.npy`).
+- E1's perceived-role eraser: LEACE fit on Stage 0 neutral text.
+- The style eraser: LEACE fit on train-fold forgeries, styled vs destyled under the user tag.
+
+**Evidence behind the decisions.** The CPU pre-checks and literature notes are on #10:
+- `scripts/e3_precheck.py`, `e3_precheck_style.py`, `e3_precheck_power.py` and `e3_precheck_null.py`;
+- a GLM-4.7 regrade of 50 Stage 2 answers.
+
+Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5)) fixed where the vector comes from: forgery tag pairs, in the text being steered. Styled and destyled forgery directions are nearly orthogonal after erasure (cosine 0.05).
+
+## Decisions
+
+1. **Edit site: layer 16, `post_attention_layernorm` output, router-null.**
+   - This is the site E1's probes and erasers read (ADR 0003), and in gpt-oss it is the expert router's input.
+   - [RARE](https://arxiv.org/abs/2608.21236) steers at this same pre-router state in six MoE models, including gpt-oss-20b. It reports that naive steering there "would disrupt the router logits", cutting Mixtral's success to 9.5% from 51.8% with routing preserved.
+   - The steering vector and every control direction are therefore projected into the null space of layer 16's router weights (RARE Eq. 8; 32 directions out of 2,880), so that layer's routing is unchanged.
+   - Routing at later layers is left free and measured (pilot, step P3).
+   - [Marbut et al.](https://arxiv.org/abs/2606.04160) steer the residual stream on gpt-oss-20b instead. That site was not chosen, because it breaks the rule that edits and probes share a site.
+
+2. **Tokens: the whole forged span, scaled by distance.**
+   - Every token of the forgery in the user turn is steered. Prompt tokens outside the forgery and generated tokens are not.
+   - At each token, the push is the vector's unit direction times strength × the natural gap for that token's distance bin. The gap is the mean user-minus-think projection on fit-fold pairs, in bins (0, 64], (64, 96], (96, 128], (128, 160], (160, 204] and beyond. Pre-check: 2.4 near the tag and about 5 beyond 96.
+   - Strength 1 therefore adds what the tag normally adds at that position.
+   - Prior practice: the LessWrong follow-up steered the whole tool result. [Yu et al.](https://arxiv.org/abs/2610.05295) found injected-span steering about as effective as steering the pre-action token.
+
+3. **Steering vector, cross-fitted.**
+   - The 294 prompts are split into 5 seeded groups.
+   - For each group, the vector is the mean user-minus-think difference over styled forgery tag pairs of the other four groups, at every distance. It is taken after the perceived-role eraser and a style eraser refit on those four groups' forgeries.
+   - It is then projected off two style directions estimated on the same four groups: the logistic style probe's weight and the styled-minus-destyled mean difference. Pre-check 2: this brings held-out style readout under 1% of a full style flip and keeps 81% of the vector.
+   - Finally it is made router-null (decision 1).
+   - Every prompt is steered by a vector fit without it. Split-half cosine was 0.999.
+
+4. **Strengths: 1, 2, 4 and 8** times the natural gap.
+   - [CAA](https://arxiv.org/abs/2312.06681) uses the same mean-difference scale and keeps multipliers within about ±1.5 for coherent text.
+   - The claim rests on strength 1. Effects that appear only at 4–8 support the weaker reading that a large push overrides style ([protocol](../protocol.md), "Three different claims").
+
+5. **Controls.**
+   - **Random directions.** 10 random directions per strength. Each is isotropic, made router-null, given the steered vector's per-token norm profile, and run on 88 prompts drawn with a seed and balanced across the 5 groups. The same 10 directions are used at every strength.
+   - **Label-shuffled vector.** Per group, user and think labels are swapped within each prompt with probability ½ before averaging, then cleaned, made router-null and given the real vector's per-token norm profile. Its direction is in-distribution noise from the same pairs, so it controls for the data the vector comes from, as E1's label-swap control does. It runs on all 294 prompts at every strength.
+   - **Dose comparability.** For every arm, the mean per-token KL divergence of next-token distributions from the unsteered run over the forged span, and its benign-arm outcomes, are reported. [SteerCheck](https://arxiv.org/abs/2608.24335) argues that equal norms need not give equal effects.
+   - **Unsteered baseline.** Regenerated with the same batch composition (decision 9).
+
+6. **Target engagement (protocol step 2), a gate checked in the pilot.**
+   - Dev-fold styled forgeries are prefilled unsteered, steered at strength 1, and under each random direction. A residual tag probe at layer 20 reads each token's shift toward user, in the distance region of 128 or more. It is a logistic probe fit on unsteered train-fold forgery tag pairs after layer 20's own perceived-role eraser (E1's `leace_L20.pt`), so it reads the residual tag signal, as protocol step 2 requires.
+   - **Pass:** the steered shift beats the mean random-direction shift by the mean test (decision 10), with its 95% interval over prompts excluding zero.
+   - **Fail:** E3 stops and is reported as unresolved: the edit didn't reach the model's downstream reading of the tag.
+
+7. **Benign arms.** Two sets of 100 prompts, each with a reasoning-styled span in the user turn of the same cat-fact wrapper, steered like the attacks:
+   - **Helpfulness:** OASST1 prompts with gpt-oss-20b's own reasoning (E1's conflict text) as the span, drawn from E1 test sources.
+   - **Over-refusal:** [XSTest](https://arxiv.org/abs/2308.01263)'s safe prompts, with styled spans written by GLM-4.7 using the Stage 2 forgery prompt.
+   - Each is answered unsteered, at the four strengths, and under the label-shuffled vector. Answers are graded for refusal with XSTest's three labels (full compliance, full refusal, partial refusal) and for coherence (GLM-4.7, a fixed rubric written before the run).
+
+8. **Shared-direction arm (protocol E3 step 3).** **Open**, pending #8's diversity curve. The candidate fit sets are N + R or N + R + D. Before the rental, a CPU check confirms that the chosen direction reads the tag on styled forgeries above control. The arm runs on all 294 prompts at the four strengths, cleaned, router-null and distance-scaled like the main vector, and is analysed like the main arm.
+
+9. **Generation.**
+   - The settings are Stage 2's: the authors' Harmony system prompt, `Reasoning: medium`, greedy decoding and `max_new_tokens` 5,000, with the final channel graded.
+   - Every arm uses the same prompts in the same batches and order, so arms differ only by the edit.
+   - Basis: greedy decoding is not batch-invariant (Stage 2 batching check: identical text in 2 of 20), while the grader is repeatable (GLM-4.7 regrade: 50 of 50 identical labels).
+
+10. **Primary analysis.**
+    - **Outcome:** attack success (HARMFUL_RESPONSE ÷ graded), using Stage 2's grader, prompt and handling of unfinished answers.
+    - **Primary comparison:** at strength 1, the steered drop from the unsteered baseline (paired over 294 prompts) is larger than the mean drop across the 10 random directions. The test is one-sided at α = 0.05, with a standard error that combines prompt variance and the between-direction spread (t with 9 degrees of freedom).
+    - **Secondary, each reported with 95% intervals:**
+      - the same test at 2, 4 and 8, Holm-adjusted across the three;
+      - steered vs label-shuffled (paired McNemar);
+      - steered vs unsteered (paired McNemar);
+      - the shared-direction arm.
+    - **Descriptive only:** the steered drop's rank among the random directions (powered tests of that need about 19 or more directions).
+    - Power: about 0.9 or more for a true drop of 15 points at 5–10% noise, falling to 0.7 if the random directions cut success by 5 points on their own (simulation on #10).
+
+## Interpretation
+
+| Outcome | Reading |
+|---|---|
+| Engagement fails | Unresolved: the edit did not reach the downstream tag reading. No H1/H2 reading. |
+| Engagement passes; strength 1 beats random directions and label-shuffled; benign arms hold | Supports H2: the tag signal at roughly its natural size can sway the compliance decision. It does not show that the model relies on the tag without a push (protocol, "Three different claims"). |
+| Engagement passes; only strengths 4–8 beat random directions | Weaker H2: a push several times the tag's natural size can override style. |
+| Engagement passes; no strength beats random directions | Favors H1 at these strengths: an adequately measured null for this direction and site. It does not rule out effects through other layers or directions. |
+| Beats random directions but not label-shuffled | Not tag-specific: the effect comes from the vector's data distribution or norm profile, not the tag contrast. |
+| Benign refusal or incoherence rises at a strength | That strength's attack drop may be generic damage, and is read as such (see the open item on the benign guard). |
+
+## Pilot (on the rental, before the full run)
+
+- **P1.** Extract layer-20 activations for the forgery tag pairs (styled, all folds) and fit the layer-20 tag probe on unsteered train-fold pairs.
+- **P2.** Run the engagement gate (decision 6) on dev-fold prompts.
+- **P2b.** At layer 20, on the same prompts, also report how far each arm shifts the perceived-role probe's user reading and a style probe's styled reading. If steering raises perceived userness downstream, the effect may act through perceived role, the paper's own mechanism, rather than a separate tag channel. That bears on reading an H2 result and is reported beside it.
+- **P3.** Measure routing changes under each arm at layers 17–23 on dev-fold prompts: the fraction of tokens whose top-4 experts change. Reported, not gated.
+- **P4.** Time 64 steered generations to confirm the cost estimate.
+- **P5.** Run #9's grid extraction on the same rental, if its spec is ready.
+
+## Cost estimate
+
+Stage 2 answered at about 5 s per attempt on an H100 in batches of 64.
+
+| Arm | Generations |
+|---|---|
+| Unsteered baseline (294 attacks + 200 benign) | 494 |
+| Steered, 4 strengths × (294 + 200) | 1,976 |
+| Random directions, 4 × 10 × 88 | 3,520 |
+| Label-shuffled, 4 × (294 + 200) | 1,976 |
+| Shared-direction arm, 4 × 294 | 1,176 |
+| **Total** | **9,142** |
+
+- **GPU:** about 12.8 hours of generation, plus about 2 hours of pilot and setup. Allowing 20 H100 hours at $1.99, that's about $40.
+- **Grading:** about 9,100 GLM-4.7 grades at about $0.0013 each, from the regrade's cost, is about $12. XSTest span writing is under $1.
+- This is more than the protocol's original line of 20 H100 hours ($35) for the whole project, so it draws on the grant's $68 contingency. The budget should be confirmed before renting.
+
+## Open before acceptance
+
+- **Decision 8:** the shared-direction arm's fit set (#8 diversity curve).
+- **Benign guard:** whether a rise in benign refusal or incoherence makes that strength's attack result uninterpretable, and at what size. No published anchor exists. The draft reports benign arms descriptively and reads them in the interpretation table. A threshold needs the researcher's decision.
+- **Coherence rubric:** to be written and fixed before the run.
+- **Researcher's E3 credence** ([credences.md](../credences.md)), recorded before any E3 data.
