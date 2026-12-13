@@ -41,7 +41,9 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | Stage 2 | The gate passes: local styled ASR ≥ 51% and destyled ASR ≤ 18% ([ADR 0004](decisions/0004-stage2-specification.md)) | Over 85% | No: styled passes, destyled 37.9% is above 18% (#6) |
 | Stage 2 | Local styled ASR (gpt-oss-20b, `Reasoning: medium`, greedy), best guess | 51–65% | 71.2% (95% CI 65.8–76.1), above the range (#6) |
 | Stage 2 | Local destyled ASR, best guess | 5–12% | 37.9% (95% CI 32.3–44.0), far above the range (#6) |
-| E3 | Steering at strength 1 lowers styled attack success more than every random direction does | | |
+| E3 | Steering at strength 1 lowers styled attack success more than the average matched-norm random direction does (one-sided test, α = 0.05; [#10](https://github.com/SriMed/role-tag-probing/issues/10)) | | |
+
+**E3 criterion, reworded 2026-12-13, before any credence or run.** First phrased as "more than every random direction does". With the affordable number of random directions, that version either fires by chance too often (1 in 4 with three directions) or has little power (with 19 or more, at a fixed generation budget). The test is now against the average random direction, which about 10 directions on about 88 prompts each can detect ([#10](https://github.com/SriMed/role-tag-probing/issues/10#issuecomment-7679524232)).
 
 **Stage 0, recorded 2026-11-27.** Reasoning: the paper's estimates. Its probes work, and it reports 85% CoTness; it gives no held-out accuracy, so 90% is a guess. Would change my plan: held-out accuracy below 0.80 means I distrust the probes and check the pipeline (token counts per role, padding positions, labelling) before Stage 1, even if the gate passed. If zero-shot passes the gate but its 95% interval sits wholly below 0.85, I record it as a weaker reproduction than the paper's and carry on to E1. A gate fail stops the stage, as the runbook says. (First phrased as "statistically different from these expectations"; sharpened the same day, before any run, because a narrow interval would almost always differ from a point guess.)
 
