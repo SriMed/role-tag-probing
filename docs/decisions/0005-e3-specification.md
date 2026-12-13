@@ -141,3 +141,4 @@ Stage 2 answered at about 5 s per attempt on an H100 in batches of 64.
 ## Open before acceptance
 
 - **Researcher's E3 credence** ([credences.md](../credences.md)), recorded before any E3 data.
+- **Budget approval** for about $64–$88 of GPU and about $13 of API (cost estimate above).
