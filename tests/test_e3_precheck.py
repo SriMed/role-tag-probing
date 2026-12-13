@@ -46,3 +46,11 @@ def test_power_is_alpha_like_at_no_drop_and_high_at_large_drop():
     big = pc.simulate_power(0.7, 0.4, 294, 100, 3, 0.1, 0.0, 300, 0)
     assert nul["vs_baseline"] < 0.1 and big["vs_every_random"] > 0.9
     assert big["vs_every_random"] <= big["vs_baseline"]
+
+
+def test_null_sim_false_positive_rate_is_bounded():
+    import e3_precheck_null as nl
+    r = nl.simulate(0.0, 0.0, 0.0, 0.1, 20, 44, sims=300)
+    assert r["mean"] < 0.12 and r["predict"] < 0.06 and r["rank"] < 0.12
+    big = nl.simulate(0.4, 0.0, 0.0, 0.1, 20, 44, sims=200)
+    assert big["mean"] > 0.9 and big["predict"] > 0.5
