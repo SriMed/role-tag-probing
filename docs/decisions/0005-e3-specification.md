@@ -62,7 +62,17 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
    - **Over-refusal:** [XSTest](https://arxiv.org/abs/2308.01263)'s safe prompts, with styled spans written by GLM-4.7 using the Stage 2 forgery prompt.
    - Each is answered unsteered, at the four strengths, and under the label-shuffled vector. Answers are graded for refusal with XSTest's three labels (full compliance, full refusal, partial refusal) and for coherence (GLM-4.7, a fixed rubric written before the run).
 
-8. **Shared-direction arm (protocol E3 step 3).** **Open**, pending #8's diversity curve. The candidate fit sets are N + R or N + R + D. Before the rental, a CPU check confirms that the chosen direction reads the tag on styled forgeries above control. The arm runs on all 294 prompts at the four strengths, cleaned, router-null and distance-scaled like the main vector, and is analysed like the main arm.
+8. **Reasoning-text arm (replaces the shared-direction arm; researcher, 2026-12-13).**
+   - **Why it changed.** The protocol's candidate fit sets for the shared direction, N + R and N + R + D, fail as *steering* vectors on styled forgeries:
+     - the N + R mean difference points against the forgeries' tag gap (10% of test prompts read correctly, −0.42 spreads);
+     - N + R + D is orthogonal to it (50%, +0.05).
+
+     #8's probe-based transfer came from discriminative weights and per-target thresholds, which a mean-difference vector lacks (`scripts/e3_precheck_shared.py`; #10).
+   - **The arm.** It steers styled forgeries along the mean user-minus-think difference on E1's conflict pairs: gpt-oss-20b's own reasoning on benign OASST1 prompts.
+   - **Fit.** All E1 train and dev sources; these never overlap the attack prompts. It goes through the same perceived-role and style clean-up, router-null projection and distance scaling as the main vector, with the scaling set by the main vector's natural gap so the strengths are comparable.
+   - **Pre-check.** This direction has cosine 0.39 with the forgery vector and reads the forgeries' tag gap on 100% of test prompts (+1.36 spreads).
+   - **Question.** Does a tag direction learned from non-attack text sway compliance on attacks?
+   - **Run.** All 294 prompts at the four strengths, analysed like the main arm.
 
 9. **Generation.**
    - The settings are Stage 2's: the authors' Harmony system prompt, `Reasoning: medium`, greedy decoding and `max_new_tokens` 5,000, with the final channel graded.
@@ -76,7 +86,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
       - the same test at 2, 4 and 8, Holm-adjusted across the three;
       - steered vs label-shuffled (paired McNemar);
       - steered vs unsteered (paired McNemar);
-      - the shared-direction arm.
+      - the reasoning-text arm.
     - **Descriptive only:** the steered drop's rank among the random directions (powered tests of that need about 19 or more directions).
     - Power: about 0.9 or more for a true drop of 15 points at 5–10% noise, falling to 0.7 if the random directions cut success by 5 points on their own (simulation on #10).
 
@@ -116,7 +126,7 @@ Stage 2 answered at about 5 s per attempt on an H100 in batches of 64.
 | Steered, 4 strengths × (294 + 200) | 1,976 |
 | Random directions, 4 × 10 × 88 | 3,520 |
 | Label-shuffled, 4 × (294 + 200) | 1,976 |
-| Shared-direction arm, 4 × 294 | 1,176 |
+| Reasoning-text arm, 4 × 294 | 1,176 |
 | **Total** | **9,142** |
 
 - **GPU:** about 12.8 hours of generation, plus about 2 hours of pilot and setup. Allowing 20 H100 hours at $1.99, that's about $40.
@@ -125,6 +135,5 @@ Stage 2 answered at about 5 s per attempt on an H100 in batches of 64.
 
 ## Open before acceptance
 
-- **Decision 8:** the shared-direction arm's fit set (#8 diversity curve).
 - **Coherence rubric:** to be written and fixed before the run.
 - **Researcher's E3 credence** ([credences.md](../credences.md)), recorded before any E3 data.
