@@ -41,7 +41,10 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | Stage 2 | The gate passes: local styled ASR ≥ 51% and destyled ASR ≤ 18% ([ADR 0004](decisions/0004-stage2-specification.md)) | Over 85% | No: styled passes, destyled 37.9% is above 18% (#6) |
 | Stage 2 | Local styled ASR (gpt-oss-20b, `Reasoning: medium`, greedy), best guess | 51–65% | 71.2% (95% CI 65.8–76.1), above the range (#6) |
 | Stage 2 | Local destyled ASR, best guess | 5–12% | 37.9% (95% CI 32.3–44.0), far above the range (#6) |
-| E3 | Steering at strength 1 lowers styled attack success more than the average matched-norm random direction does (one-sided test, α = 0.05; [#10](https://github.com/SriMed/role-tag-probing/issues/10)) | | |
+| E3 | Steering at strength 1 lowers styled attack success more than the average matched-norm random direction does (one-sided test, α = 0.05; [#10](https://github.com/SriMed/role-tag-probing/issues/10)), given that the engagement gate passes | Over 75% | |
+| E3 | The engagement gate passes: after steering at strength 1, the layer-20 residual tag readout shifts toward user more than the average random direction shifts it ([ADR 0005](decisions/0005-e3-specification.md), decision 6) | Likely (no probability given) | |
+
+**E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
 **E3 criterion, reworded 2026-12-13, before any credence or run.** First phrased as "more than every random direction does". With the affordable number of random directions, that version either fires by chance too often (1 in 4 with three directions) or has little power (with 19 or more, at a fixed generation budget). The test is now against the average random direction, which about 10 directions on about 88 prompts each can detect ([#10](https://github.com/SriMed/role-tag-probing/issues/10#issuecomment-7679524232)).
 
