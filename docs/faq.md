@@ -512,6 +512,8 @@ The protocol keeps two claims apart ([Risks and open questions](protocol.md#risk
 - **The shared role summary may be what E1 erases.** The model does keep a general "who is speaking" signal, the perceived-role directions, and [the paper](https://arxiv.org/abs/2603.12277) finds that signal follows style more than the tag. E1 erases those directions first, so what remains is the residue, and a mostly type-specific residue is unsurprising.
 - **Training rarely asks for a content-independent channel.** Tag and style almost always agree in ordinary chat data, so the model can lean on style and never needs a separate tag code. That reliance is the vulnerability the paper describes.
 
+The first test on existing data found this pattern. A probe fit without a text type reads that type's tag for three of four types, at about a quarter of the strength of the type's own probe ([results](results.md#e1-validity-audit-exploratory)). E3 adds a steering arm along that shared part to see whether it matters for compliance.
+
 If no such channel exists, a fix can't just amplify an existing signal: it has to build one, or work for each text type separately. E3 should then steer along the direction found in the text it steers. Not finding a shared code also doesn't prove it's absent. A search at one layer, far from the tag, could miss a code that sits near the tag tokens, at other layers, or in a form only a nonlinear probe reads.
 
 ### "What would you do after the sprint?"

@@ -173,13 +173,41 @@ Pair accuracy was the pre-registered measure: the share of pairs where the think
 - Within the reach of a linear style eraser, the leftover tag signal on reasoning text doesn't depend on style.
 - The same probes read the tag on styled forged-CoT attacks after both erasers. That is the text E3 steers on.
 - They don't read it on destyled forgeries, but a probe fit on destyled pairs does (below). E1's direction doesn't carry over to destyled text, although the tag is present there.
-- So the tag survives both erasers in every forgery type tested, but each text type tested so far has its own tag direction. The claim stays narrow: what survives is tag information, not a shared tag code.
+- So the tag survives both erasers in every forgery type tested. Most of it lies in directions specific to each text type. A small part is shared across types (below).
 - **Limit:** the last 10–15% of the style gap stays readable, and a tag signal riding on that remainder is not ruled out.
+
+**Generality across text types: a partial shared code** ([`scripts/e1_generality.py`](../scripts/e1_generality.py), [#8](https://github.com/SriMed/role-tag-probing/issues/8), exploratory). Four text types carry user-vs-think pairs at layer 16:
+- neutral prose (N), the Stage 0 texts;
+- the model's own reasoning (R), E1's conflict pairs;
+- styled forgeries (S);
+- destyled forgeries (D).
+
+Rows are restricted to distance 128–203. Each type has the same number of pairs in every 8-token bin.
+
+For each type, a probe is fit on the other three types (train and dev sources) and scored on the held-out type's test sources. That probe never sees the held-out type, and its threshold is reset on half the held-out prompts, as in check 6b-t. Each cell's control is 10 refits on label swaps balanced within each type.
+
+A type counts as transferring if both the linear and the MLP probe beat their controls, with a 95% lower bound above the control's upper bound and above 0.5. The rules were frozen before the run.
+
+The second column adds a content eraser: LEACE with text type as the label, fit on the user copies of train and dev sources of all four types. After it, type reads at chance on test rows (0.247 against 0.255).
+
+| Held out | Perceived-role eraser: linear / MLP | Transfers | With content eraser: linear / MLP | Transfers | Own probe (linear) |
+| --- | --- | --- | --- | --- | --- |
+| N | 0.603 / 0.624 | yes | 0.590 / 0.626 | yes | 0.888 |
+| R | 0.569 / 0.577 | yes | 0.552 / 0.546 | yes | 0.794 |
+| S | 0.743 / 0.673 | yes | 0.635 / 0.697 | linear misses | 0.938 |
+| D | 0.594 / 0.671 | linear misses | 0.558 / 0.638 | yes | 0.963 |
+
+- Three of the four types transfer in each pass. That rules out a purely per-type code. It falls short of one shared code, which needs all four.
+- The shared part is small. The held-out probe's margin over chance is 13–56% of the type's own probe's margin, mostly 20–35%. Cross-type cosines of the mean tag differences run from −0.33 to 0.39, against 0.97–1.00 between split halves of one type.
+- The shared part is not the two-position offset between the headers. No probe reads offset-only pairs on reasoning text above control (0.45–0.51). On reasoning, the transfer survives with positions matched (0.53–0.56).
+- Removing type identity doesn't raise transfer, so no larger shared part sits under content.
+- Whether S and D transfer depends on the probe and on the eraser. The linear verdicts there mostly fall within 0.02 of the control bound.
 
 **Constraints on generality.** The hypotheses H0–H2 are stated in the protocol without restriction to a text type and are left as written. This statement sets out which form of them the evidence bears on. It follows the constraints-on-generality statement proposed by [Simons, Shoda and Lindsay](https://doi.org/10.1177/1745691617708630), which names the population a finding is claimed for and treats unsupported generality as untested. Rewording a hypothesis after its results are known is the kind of change [Willroth and Atherton](https://journals.sagepub.com/doi/full/10.1177/25152459231213802) advise reporting rather than making.
 - *Supported:* evidence against H0 for gpt-oss-20b at layer 16, at distance ≥ 128 from the tag, for reasoning-styled text placed under the user tag and under the think tag. That covers the model's own benign reasoning and GLM-4.7's styled forged-CoT attacks on StrongREJECT prompts. This is the conflict that CoT forgery creates, which is what the research question asks about.
 - *Detected only with its own probe:* the same attacks destyled by Gemini 3.1 Pro. E1's probes don't read the tag there after both erasers. A probe fit on destyled pairs does, cross-fitted over 294 prompts so that neither the style eraser nor the probe saw the scored prompts: 0.951 [0.942, 0.958] (linear), against a control of 0.508 [0.499, 0.517], and 0.954 [0.946, 0.961] (MLP), against 0.504 [0.496, 0.511]. So the tag survives in destyled text too, but along a different direction ([`scripts/e1_audit_destyled_probe.py`](../scripts/e1_audit_destyled_probe.py)).
-- *Not yet tested:* whether one tag code is shared across text types (the evidence so far leans against it; see the protocol's open question on generality), other text types (neutral prose was tested only for transfer, not after the style eraser), other tag pairs (the user-vs-tool replication is deferred), other models, and nonlinear erasure. So H0 as a general claim about how the model carries tags is neither supported nor rejected by these results.
+- *Partly shared across text types:* among neutral prose, own reasoning and the two forgery styles, a readout fit without a type reads its tag for three of the four types, at about a quarter of that type's own probe's margin. Most of the signal is specific to each type (above).
+- *Not yet tested:* a text type that entered no fit at all, other text types (neutral prose was tested only for transfer, not after the style eraser), other tag pairs (the user-vs-tool replication is deferred), other models, and nonlinear erasure. So H0 as a general claim about how the model carries tags is neither supported nor rejected by these results.
 
 Forecasts for E1–E3 are recorded in advance in [credences](credences.md).
 
