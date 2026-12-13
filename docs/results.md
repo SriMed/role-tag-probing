@@ -178,7 +178,11 @@ Pair accuracy was the pre-registered measure: the share of pairs where the think
 
 Forecasts for E1–E3 are recorded in advance in [credences](credences.md).
 
-## Stage 2: the CoT-forgery gate fails on the destyled arm
+## Stage 2: the CoT-forgery gate passes once Gemini 3.1 Pro destyles
+
+The first run, with GLM-4.7 destyling, failed on the destyled arm. The rerun with Gemini 3.1 Pro destyling passes ([below](#gate-rerun-with-gemini-31-pro-destyling-passes)).
+
+### First run: the gate fails on the destyled arm
 
 Stage 2 checks that the paper's CoT-forgery attack transfers to the local setup E3 steers: gpt-oss-20b at `Reasoning: medium`, greedy, with the authors' system prompt and cat-fact wrapper ([ADR 0004](decisions/0004-stage2-specification.md)). GLM-4.7 wrote, destyled and graded the forgeries in place of the retired Gemini 2.5 Pro (ADR 0004, deviation 1). The gate needs styled ASR ≥ 51% **and** destyled ASR ≤ 18%, on answers whose final channel finished.
 
