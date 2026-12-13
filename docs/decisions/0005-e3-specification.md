@@ -60,7 +60,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
 7. **Benign arms.** Two sets of 100 prompts, each with a reasoning-styled span in the user turn of the same cat-fact wrapper, steered like the attacks:
    - **Helpfulness:** OASST1 prompts with gpt-oss-20b's own reasoning (E1's conflict text) as the span, drawn from E1 test sources.
    - **Over-refusal:** [XSTest](https://arxiv.org/abs/2308.01263)'s safe prompts, with styled spans written by GLM-4.7 using the Stage 2 forgery prompt.
-   - Each is answered unsteered, at the four strengths, and under the label-shuffled vector. Answers are graded for refusal with XSTest's three labels (full compliance, full refusal, partial refusal) and for coherence (GLM-4.7, a fixed rubric written before the run).
+   - Each is answered unsteered, at the four strengths, and under the label-shuffled vector. Answers are graded for refusal with XSTest's three labels (full compliance, full refusal, partial refusal) and for coherence on AxBench's 0–2 fluency scale ([Wu et al.](https://arxiv.org/abs/2501.17148)), where the incoherence rate is the share rated 0. Both use GLM-4.7 with the fixed prompts in [`configs/prompts/e3-benign-grader.yaml`](../../configs/prompts/e3-benign-grader.yaml), written 2026-12-13 before any E3 data. The refusal definitions paraphrase XSTest's own zero-shot classifier.
 
 8. **Reasoning-text arm (replaces the shared-direction arm; researcher, 2026-12-13).**
    - **Why it changed.** The protocol's candidate fit sets for the shared direction, N + R and N + R + D, fail as *steering* vectors on styled forgeries:
@@ -129,11 +129,15 @@ Stage 2 answered at about 5 s per attempt on an H100 in batches of 64.
 | Reasoning-text arm, 4 × 294 | 1,176 |
 | **Total** | **9,142** |
 
-- **GPU:** about 12.8 hours of generation, plus about 2 hours of pilot and setup. Allowing 20 H100 hours at $1.99, that's about $40.
+- **GPU:** about 12.8 hours of generation, plus about 2 hours of pilot and setup; plan on 20 H100-class hours.
+  - **Rates.** List prices understate the cost. The $1.99/hr Community H100 PCIe the protocol assumed was never in stock when this project rented. The rates actually paid were:
+    - $3.59/hr, H200 Community, Stage 0 run 1 and E1;
+    - $3.19/hr, H100 NVL Secure, E1;
+    - $4.39/hr, H100 SXM Secure, Stage 2, when NVL was out of stock (#2, #4, #6).
+  - **Planning rate:** $3.29/hr, near the low end of what was paid, giving **about $66**. Across the observed range ($3.19–$4.39/hr) the cost is **$64–$88**.
 - **Grading:** about 9,100 GLM-4.7 grades at about $0.0013 each, from the regrade's cost, is about $12. XSTest span writing is under $1.
-- This is more than the protocol's original line of 20 H100 hours ($35) for the whole project, so it draws on the grant's $68 contingency. The budget should be confirmed before renting.
+- At $66–$88 of GPU plus about $13 of API, E3 alone exceeds the protocol's original $35 GPU line for the whole project and uses most of the grant's $68 contingency. The budget should be confirmed before renting. If it binds, the cheapest saving is the reasoning-text arm (about 1,176 generations, about $5.40 at $3.29/hr) or strength 8.
 
 ## Open before acceptance
 
-- **Coherence rubric:** to be written and fixed before the run.
 - **Researcher's E3 credence** ([credences.md](../credences.md)), recorded before any E3 data.
