@@ -124,13 +124,16 @@ def _ps_dict(ps: pd.DataFrame) -> dict:
     return {str(k): [float(v["sum"]), float(v["count"])] for k, v in ps.iterrows()}
 
 
-def probe_cell(kind: str, x: np.ndarray, m: pd.DataFrame, fit_types, score: dict, cfg: dict, seed: int) -> dict:
+def probe_cell(kind: str, x: np.ndarray, m: pd.DataFrame, fit_types, score: dict, cfg: dict, seed: int,
+               fit_mask=None) -> dict:
     """Fit on the fit types' train + dev rows of (x, m); score each named set's test rows with a per-set threshold reset.
 
     `score` maps a name to (x_s, m_s, score_type); each set's rows of score_type in fold "test" are scored. The control is
     n_permutations refits on balanced per-type label swaps, scored the same way."""
     types, folds = m["type"].to_numpy(), m["fold"].to_numpy()
     fit = np.isin(types, list(fit_types)) & np.isin(folds, FIT)
+    if fit_mask is not None:  # the diversity curve's fixed-size subsample of the fit rows
+        fit &= np.asarray(fit_mask, bool)
     fit_prompts = set(_prompts(m)[fit])
     tests = {}
     for name, (xs, ms, st) in score.items():
@@ -164,6 +167,49 @@ def probe_cell(kind: str, x: np.ndarray, m: pd.DataFrame, fit_types, score: dict
                   "raw_row": core._score(real[k][1], cfg, seed)["acc"], "pair": core._score(real[k][2], cfg, seed)["acc"],
                   "per_source": _ps_dict(real[k][0])}
     return res
+
+
+# ---------------------------------------------------------------- diversity curve (fixed-size mixes)
+
+
+def pair_budget(m: pd.DataFrame) -> int:
+    """B: the smallest number of train + dev pairs that any single type has."""
+    u = m[(m["copy"] == "user") & m["fold"].isin(FIT)]
+    return int(u.groupby("type").size().min())
+
+
+def mix_mask(m: pd.DataFrame, mix, budget: int, seed: int) -> np.ndarray:
+    """Row mask for a fit mix: from each type in `mix`, whole train + dev sources, shuffled with a seed per type, until
+    that type contributes at least budget / len(mix) pairs. Sources keep their folds."""
+    keep = np.zeros(len(m), bool)
+    target = budget / len(mix)
+    for t in mix:
+        r = (m["type"] == t).to_numpy() & m["fold"].isin(FIT).to_numpy()
+        pairs = m[r & (m["copy"] == "user").to_numpy()].groupby("source_id").size()
+        order = np.random.default_rng([seed, TYPES.index(t)]).permutation(sorted(pairs.index))
+        n, chosen = 0, []
+        for src in order:
+            if n >= target:
+                break
+            chosen.append(src)
+            n += int(pairs[src])
+        keep |= r & m["source_id"].isin(chosen).to_numpy()
+    return keep
+
+
+def contrast_ci(ps_a: dict, ps_others: list, cfg: dict, seed: int) -> list:
+    """acc(a) minus the mean accuracy of the others, with a paired bootstrap over the sources all of them scored."""
+    common = sorted(set(ps_a).intersection(*map(set, ps_others)))
+    arrs = [np.array([d[s] for s in common]) for d in [ps_a, *ps_others]]
+
+    def stat(w):
+        accs = [(w @ a[:, 0]) / (w @ a[:, 1]) for a in arrs]
+        return accs[0] - float(np.mean(accs[1:]))
+
+    rng = np.random.default_rng(seed)
+    boots = [stat(np.bincount(rng.integers(len(common), size=len(common)), minlength=len(common)))
+             for _ in range(cfg["bootstrap"]["n"])]
+    return [float(stat(np.ones(len(common)))), *np.percentile(boots, [2.5, 97.5]).tolist()]
 
 
 # ---------------------------------------------------------------- content eraser
@@ -390,6 +436,115 @@ def load_types(out: Path, stage2: Path, layer: int, seed: int):
     return x, m, controls
 
 
+def diversity_readings(res: dict, cfg: dict, seed: int) -> dict:
+    """The diversity curve's frozen readings: per held-out type and probe, triple minus mean of singles (and pairs minus
+    singles), paired over test sources; best single vs triple is descriptive."""
+    from itertools import combinations
+
+    out = {"types": {}}
+    for t in TYPES:
+        others = [u for u in TYPES if u != t]
+        row = {}
+        for kind in ("linear", "mlp"):
+            get = lambda mix: res.get(f"div/{t}/{'+'.join(mix)}/{kind}")  # noqa: E731
+            singles = [get((u,)) for u in others]
+            pairs = [get(c) for c in combinations(others, 2)]
+            triple = get(tuple(others))
+            if None in singles + pairs + [triple]:
+                row[kind] = None
+                continue
+            ps = lambda c: c[t]["per_source"]  # noqa: E731
+            accs = {"+".join(mix): get(mix)[t]["real"]["acc"] for k in (1, 2, 3) for mix in combinations(others, k)}
+            best = max(others, key=lambda u: get((u,))[t]["real"]["acc"])
+            d = contrast_ci(ps(triple), [ps(c) for c in singles], cfg, seed)
+            row[kind] = {"acc": accs, "beats": {"+".join(mix): get(mix)[t]["beats_control"]
+                                                for k in (1, 2, 3) for mix in combinations(others, k)},
+                         "triple_minus_singles": d,
+                         "pairs_minus_singles": _pairs_vs_singles(pairs, singles, t, cfg, seed),
+                         "best_single": best, "triple_minus_best": contrast_ci(ps(triple), [ps(get((best,)))], cfg, seed),
+                         "helps": bool(d[1] > 0)}
+        if any(row.get(k) is None for k in ("linear", "mlp")):
+            row["helps"] = None
+        else:
+            row["helps"] = row["linear"]["helps"] and row["mlp"]["helps"]
+            row["no_gain"] = not row["linear"]["helps"] and not row["mlp"]["helps"]
+        out["types"][t] = row
+    rows = list(out["types"].values())
+    if any(r["helps"] is None for r in rows):
+        out["reading"] = "incomplete"
+    elif all(r["helps"] for r in rows):
+        out["reading"] = "variety helps"
+    elif all(r["no_gain"] for r in rows):
+        out["reading"] = "flat"
+    else:
+        out["reading"] = "mixed: helps on " + (", ".join(t for t, r in out["types"].items() if r["helps"]) or "none")
+    return out
+
+
+def _pairs_vs_singles(pairs, singles, t, cfg, seed):
+    """Mean pair accuracy minus mean single accuracy, paired over shared sources (bootstrap of the difference)."""
+    sp = [c[t]["per_source"] for c in pairs]
+    ss = [c[t]["per_source"] for c in singles]
+    common = sorted(set.intersection(*map(set, sp + ss)))
+    A = [np.array([d[s] for s in common]) for d in sp]
+    B = [np.array([d[s] for s in common]) for d in ss]
+
+    def stat(w):
+        f = lambda arrs: float(np.mean([(w @ a[:, 0]) / (w @ a[:, 1]) for a in arrs]))  # noqa: E731
+        return f(A) - f(B)
+
+    rng = np.random.default_rng(seed)
+    boots = [stat(np.bincount(rng.integers(len(common), size=len(common)), minlength=len(common)))
+             for _ in range(cfg["bootstrap"]["n"])]
+    return [stat(np.ones(len(common))), *np.percentile(boots, [2.5, 97.5]).tolist()]
+
+
+def main_diversity(a, cfg: dict, seed: int) -> None:
+    """Issue #8's diversity curve: fixed-size fits on every non-empty subset of the other three types, after the
+    perceived-role eraser; scored on the held-out type with the threshold reset."""
+    from itertools import combinations
+
+    import e1_run as run
+
+    layer = 16
+    path = a.out / "logs" / "generality_diversity.json"
+    res = json.loads(path.read_text()) if path.exists() else {}
+    t0 = time.time()
+    x, m, controls = load_types(a.out, a.stage2, layer, seed)
+    role = run.erasers(a.out, layer)[2]["leace"]
+    er = lambda arr: run.erased(arr, np.ones(len(arr), bool), role)  # noqa: E731
+    x1 = er(x)
+    del x
+    c1 = {("offset" if k == "same_offset" else k): (er(v[0]), v[1], "R") for k, v in controls.items()}
+    budget = pair_budget(m)
+    res["_budget_pairs"] = budget
+    print(f"budget {budget} pairs; loaded in {time.time() - t0:.0f}s", flush=True)
+    for kind in a.kinds.split(","):
+        for t in TYPES:
+            others = [u for u in TYPES if u != t]
+            for k in (1, 2, 3):
+                for mix in combinations(others, k):
+                    key = f"div/{t}/{'+'.join(mix)}/{kind}"
+                    if key in res:
+                        continue
+                    t1 = time.time()
+                    keep = mix_mask(m, mix, budget, seed)
+                    out = probe_cell(kind, x1, m, mix, {t: (x1, m, t), **c1}, cfg, seed, fit_mask=keep)
+                    out.pop("_w", None)
+                    out["_fit_pairs"] = int((keep & (m["copy"] == "user").to_numpy()).sum())
+                    res[key] = out
+                    path.write_text(json.dumps(res, indent=1, default=float))
+                    c = out[t]
+                    print(f"{key} ({time.time() - t1:.0f}s, {out['_fit_pairs']} pairs): {c['real']['acc']:.3f} "
+                          f"[{c['real']['ci_lo']:.3f}, {c['real']['ci_hi']:.3f}] ctrl<= {c['control']['ci_hi']:.3f} "
+                          f"{'BEATS' if c['beats_control'] else 'no'}; offset {out['offset']['real']['acc']:.3f}",
+                          flush=True)
+    res["readings"] = diversity_readings(res, cfg, seed)
+    path.write_text(json.dumps(res, indent=1, default=float))
+    print("diversity reading:", res["readings"]["reading"], flush=True)
+    print(f"done in {time.time() - t0:.0f}s", flush=True)
+
+
 def main():
     import e1_run as run
 
@@ -397,10 +552,13 @@ def main():
     p.add_argument("--out", type=Path, default=Path("outputs/e1"))
     p.add_argument("--stage2", type=Path, default=Path("outputs/stage2"))
     p.add_argument("--kinds", default="linear,mlp")
+    p.add_argument("--diversity", action="store_true", help="the diversity curve (fixed-size fit mixes)")
     a = p.parse_args()
     layer = 16
     cfg = core.load_config(Path(__file__).parents[1] / "configs" / "e1.yaml")
     seed = cfg["conflict_set"]["prompts"]["seed"]
+    if a.diversity:
+        return main_diversity(a, cfg, seed)
     path = a.out / "logs" / "generality.json"
     wpath = a.out / "logs" / "generality_weights.npz"
     res = json.loads(path.read_text()) if path.exists() else {}

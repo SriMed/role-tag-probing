@@ -243,3 +243,86 @@ def test_beats_needs_lower_bound_above_chance_as_well_as_control():
     assert not gen.beats({"acc": 0.5, "ci_lo": 0.42, "ci_hi": 0.62}, ctrl)
     assert gen.beats({"acc": 0.6, "ci_lo": 0.55, "ci_hi": 0.65}, ctrl)
     assert not gen.beats({"acc": 0.6, "ci_lo": 0.55, "ci_hi": 0.65}, {"acc": 0.5, "ci_lo": 0.4, "ci_hi": 0.58})
+
+
+# ---------------------------------------------------------------- diversity curve (fixed-size mixes)
+
+
+def test_budget_is_smallest_types_fit_pairs():
+    m = _meta(n_src=30)
+    m = m[~((m["type"] == "N") & (m["source_id"].str.endswith(("1", "3"))))]
+    fit = m["fold"].isin(gen.FIT) & (m["copy"] == "user")
+    assert gen.pair_budget(m) == int(fit.groupby(m["type"]).sum().min())
+
+
+def test_mix_mask_has_equal_size_whole_sources_and_no_held_out_rows():
+    m = _meta(n_src=40)
+    b = gen.pair_budget(m)
+    per_src = m[m["copy"] == "user"].groupby("source_id").size().max()
+    sizes = {}
+    for mix in [("N",), ("R",), ("N", "R"), ("N", "R", "S")]:
+        keep = gen.mix_mask(m, mix, b, seed=0)
+        k = m[keep]
+        assert set(k["type"]) == set(mix)
+        assert set(k["fold"]) <= set(gen.FIT)
+        # whole sources: every kept source keeps all its fit rows
+        for s, g in k.groupby("source_id"):
+            assert len(g) == len(m[(m["source_id"] == s)])
+        pairs = int((k["copy"] == "user").sum())
+        assert b <= pairs + len(mix) * per_src and pairs <= b + len(mix) * per_src
+        sizes[mix] = pairs
+        # each type contributes about b / k
+        for t in mix:
+            assert abs((k["type"] == t).sum() / 2 - b / len(mix)) <= per_src
+    assert (gen.mix_mask(m, ("N", "R"), b, seed=0) == gen.mix_mask(m, ("N", "R"), b, seed=0)).all()
+
+
+def test_probe_cell_respects_fit_mask():
+    m = _meta(n_src=30)
+    x = _acts(m, {t: [1, 0, 0, 0, 0, 0, 0, 0] for t in gen.TYPES})
+    keep = gen.mix_mask(m, ("N", "R"), gen.pair_budget(m) // 2, seed=0)
+    seen = []
+    real = core.select_and_fit
+
+    def spy(kind, xf, y, folds, cfg, seed):
+        seen.append(len(xf))
+        return real(kind, xf, y, folds, cfg, seed)
+
+    import pytest as _pt
+    mp = _pt.MonkeyPatch()
+    mp.setattr(core, "select_and_fit", spy)
+    try:
+        gen.probe_cell("linear", x, m, fit_types=("N", "R"), score={"D": (x, m, "D")}, cfg=_cfg(), seed=0,
+                       fit_mask=keep)
+    finally:
+        mp.undo()
+    assert set(seen) == {int(keep.sum())}
+
+
+def test_contrast_ci_is_paired_difference_from_mean_of_others():
+    a = {"s1": [8, 10], "s2": [6, 10]}
+    b1 = {"s1": [5, 10], "s2": [5, 10]}
+    b2 = {"s1": [7, 10], "s2": [5, 10]}
+    est, lo, hi = gen.contrast_ci(a, [b1, b2], _cfg(), seed=0)
+    assert abs(est - (0.7 - 0.55)) < 1e-9 and lo <= est <= hi
+
+
+def _fake_div(triple_acc, single_acc, pair_acc, n_src=40):
+    from itertools import combinations
+    res = {}
+    for t in gen.TYPES:
+        others = [u for u in gen.TYPES if u != t]
+        for kind in ("linear", "mlp"):
+            for k, acc in ((1, single_acc), (2, pair_acc), (3, triple_acc)):
+                for mix in combinations(others, k):
+                    ps = {f"s{i}": [acc * 100 + (i % 3) - 1, 100] for i in range(n_src)}
+                    res[f"div/{t}/{'+'.join(mix)}/{kind}"] = {
+                        t: {"per_source": ps, "real": {"acc": acc}, "beats_control": acc > 0.55}}
+    return res
+
+
+def test_diversity_readings():
+    assert gen.diversity_readings(_fake_div(0.70, 0.60, 0.65), _cfg(), 0)["reading"] == "variety helps"
+    assert gen.diversity_readings(_fake_div(0.60, 0.60, 0.60), _cfg(), 0)["reading"] == "flat"
+    r = gen.diversity_readings(_fake_div(0.70, 0.60, 0.65), _cfg(), 0)
+    assert r["types"]["N"]["linear"]["best_single"] in ("R", "S", "D")
