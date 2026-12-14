@@ -50,10 +50,11 @@ controls:                                    # decision 5
     seed_offset: 3
     clean_up: same_as_steering               # style projection and router-null
     norm_profile: steered
-    variant: independent                     # as specified. OPEN (#10): with prompts this consistent, independent coin
-                                             # flips leave the shuffled mean along -+ the steering vector (cosine -0.94
-                                             # to +0.08 by group); "balanced" flips exactly half the prompts, weights
-                                             # prompts equally and projects off the group's steering direction
+    variant: balanced                        # decided 2026-12-13, before any E3 data (ADR 0005, #10): exactly half
+                                             # the fit prompts flipped, prompts weighted equally, then projected off
+                                             # the group's steering direction. The specified independent coin flips
+                                             # left the shuffled mean along -+ the steering vector (cosine -0.94 to
+                                             # +0.08 by group)
 
 reasoning_text_arm:                          # decision 8
   source: outputs/e1/acts_conflict_L16.npy   # E1 conflict pairs (gpt-oss-20b's own reasoning, OASST1 prompts)
