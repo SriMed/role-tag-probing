@@ -232,6 +232,8 @@ LEACE (LEAst-squares Concept Erasure, Belrose et al.) is a closed-form linear er
 
 It is still linear. A nonlinear probe can read what it leaves, which is why E1 also reports an MLP probe. In [Fel et al.](https://arxiv.org/abs/2611.07071), a refitted linear probe fell to 0.59 after LEACE while a nonlinear probe stayed above 0.98.
 
+Its guarantee also holds only on the data it was fit on. E1's LEACE was fit on Stage 0's neutral text in Stage 0's rendering. On the same texts rendered as E1's pairs it removed only 1–9% of the user-vs-think difference, so "readable even after LEACE" (below) said little beyond the projection result. Refit in E1's rendering, it took a linear probe to chance on held-out neutral text, but an MLP still read 0.746. Applied to E1's conflict pairs, it left the tag readout unchanged at 0.800 linear and 0.826 MLP ([results](results.md#e1-the-tag-stays-readable-after-erasure-for-linear-and-mlp-probes)).
+
 ### So how will E1 erase the shared channel?
 
 It isn't settled; it's an open design question. The plan has three steps.
