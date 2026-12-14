@@ -76,7 +76,12 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
 
 9. **Generation.**
    - The settings are Stage 2's: the authors' Harmony system prompt, `Reasoning: medium`, greedy decoding and `max_new_tokens` 5,000, with the final channel graded.
-   - Every arm uses the same prompts in the same batches and order, so arms differ only by the edit.
+   - Every arm uses the same prompts in the same batches and order, so arms differ only by the edit. The batch partition is fixed before generation:
+     - the 88 random-direction prompts form their own batches, so the unsteered, steered and random arms share batches on those prompts;
+     - the other 206 prompts fill the remaining batches;
+     - within each block, prompts are ordered by their Stage 2 answer length, so long answers share batches;
+     - the batch size is the largest that P4 shows fits in memory with 10% headroom.
+   - Why batch size matters most: a batch runs until its longest answer ends, and one decoding step cost about 70 ms at batch 1 and about 95 ms at batch 96 in Stage 2. Larger batches are nearly free per answer, while length-sorting helps only when few answers run to the 5,000-token cap (#10 pre-rental review).
    - Basis: greedy decoding is not batch-invariant (Stage 2 batching check: identical text in 2 of 20), while the grader is repeatable (GLM-4.7 regrade: 50 of 50 identical labels).
 
 10. **Primary analysis.**
@@ -109,16 +114,16 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
 
 ## Pilot (on the rental, before the full run)
 
-- **P1.** Extract layer-20 activations for the forgery tag pairs (styled, all folds) and fit the layer-20 tag probe on unsteered train-fold pairs.
-- **P2.** Run the engagement gate (decision 6) on dev-fold prompts.
+- **P1 (on CPU, before renting).** Fit the layer-20 tag probe on unsteered train-fold forgery tag pairs. Stage 2 already extracted these pairs' layer-20 activations at the edit site. The steering, random and label-shuffled vectors are also built on CPU, from the layer-16 activations and the router weights.
+- **P2.** Run the engagement gate (decision 6) on dev-fold prompts. P2, P2b, P3 and the KL dose check (decision 5) share one prefill pass per arm, with no generation.
 - **P2b.** At layer 20, on the same prompts, also report how far each arm shifts the perceived-role probe's user reading and a style probe's styled reading. If steering raises perceived userness downstream, the effect may act through perceived role, the paper's own mechanism, rather than a separate tag channel. That bears on reading an H2 result and is reported beside it.
 - **P3.** Measure routing changes under each arm at layers 17–23 on dev-fold prompts: the fraction of tokens whose top-4 experts change. Reported, not gated.
-- **P4.** Time 64 steered generations to confirm the cost estimate.
+- **P4.** On the longest-answer batch, measure step time and peak memory at batch sizes 96 and 147, then fix the batch size (decision 9) and the cost estimate.
 - **P5.** Run #9's grid extraction on the same rental, if its spec is ready.
 
 ## Cost estimate
 
-Stage 2 answered at about 5 s per attempt on an H100 in batches of 64.
+Stage 2 answered in batches of 96, each running about 475 s, because nearly every batch held an answer that ran to the 5,000-token cap.
 
 | Arm | Generations |
 |---|---|
@@ -129,16 +134,21 @@ Stage 2 answered at about 5 s per attempt on an H100 in batches of 64.
 | Reasoning-text arm, 4 × 294 | 1,176 |
 | **Total** | **9,142** |
 
-- **GPU:** about 12.8 hours of generation, plus about 2 hours of pilot and setup; plan on 20 H100-class hours.
-  - **Rates.** List prices understate the cost. The $1.99/hr Community H100 PCIe the protocol assumed was never in stock when this project rented. The rates actually paid were:
-    - $3.59/hr, H200 Community, Stage 0 run 1 and E1;
-    - $3.19/hr, H100 NVL Secure, E1;
-    - $4.39/hr, H100 SXM Secure, Stage 2, when NVL was out of stock (#2, #4, #6).
-  - **Planning rate:** $3.29/hr, near the low end of what was paid, giving **about $66**. Across the observed range ($3.19–$4.39/hr) the cost is **$64–$88**.
-- **Grading:** about 9,100 GLM-4.7 grades at about $0.0013 each, from the regrade's cost, is about $12. XSTest span writing is under $1.
-- At $66–$88 of GPU plus about $13 of API, E3 alone exceeds the protocol's original $35 GPU line for the whole project and uses most of the grant's $68 contingency. The budget should be confirmed before renting. If it binds, the cheapest saving is the reasoning-text arm (about 1,176 generations, about $5.40 at $3.29/hr) or strength 8.
+- **Generation time.** A simulation uses Stage 2's styled answer lengths, rerun noise from Stage 2's batching check, and the measured step times. Stage 2's own batching (96 per batch, unsorted) gives about 14 hours, which matches its timings.
+  - Batches of 147, sorted by length, give about 6.5 hours.
+  - If steering sends 10% more answers to the cap, they give about 9.4 hours.
+  - If memory holds the batch at 96, the range is 11–16 hours.
+  - The step time at 147 is extrapolated from batch sizes 1 and 96; P4 measures it.
+- **Pilot and setup:** about 1.5 hours, since P1 and the vector building move to CPU.
+- **Card and rate.** The run uses an H100 NVL: 94 GB, the same chip E1 ran on.
+  - Community cloud bills $2.59/hr and usually has stock within about 10 minutes at 6–7 am, 7–8 pm or 10 pm–midnight Eastern.
+  - Secure cloud bills $3.19/hr and is usually in stock.
+  - The list-price $1.99/hr H100 PCIe never had stock in a week of logging, nor when this project rented. Earlier rentals paid $3.19–$4.39/hr (#2, #4, #6).
+- **GPU total:** about 11 hours (batch 147, 10% extra caps), about $28 on community or $35 on secure. The worst case, batch 96 with extra caps, is about 18 hours, or $57 on secure.
+- **Grading:** about 9,100 GLM-4.7 grades at about $0.0013 each, from the regrade's cost, is about $12. XSTest span writing is under $1. All grading runs after the pod is gone, so it adds no GPU time.
+- Even the planned case exceeds the protocol's original $35 GPU line for the whole project once grading is added. The budget should be confirmed before renting.
 
 ## Open before acceptance
 
 - **Researcher's E3 credence** ([credences.md](../credences.md)), recorded before any E3 data.
-- **Budget approval** for about $64–$88 of GPU and about $13 of API (cost estimate above).
+- **Budget approval** for about $28–$35 of GPU (worst case $57) and about $13 of API (cost estimate above).
