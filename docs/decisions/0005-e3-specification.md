@@ -2,7 +2,7 @@
 
 - **Status:** accepted, 2026-12-13, before any E3 code or data. Decisions 1–11 are the researcher's. The researcher's E3 forecasts are in [credences.md](../credences.md); the benign grader prompts and the budget were settled before acceptance.
 - **Issue:** #10
-- **Config:** a `configs/e3.yaml` will hold every value below. A run that changes one of them is exploratory.
+- **Config:** [`configs/e3.yaml`](../../configs/e3.yaml) holds every value below. A run that changes one of them is exploratory.
 
 ## Context
 
@@ -151,3 +151,18 @@ Stage 2 answered in batches of 96, each running about 475 s, because nearly ever
 ## Budget
 
 Approved by the researcher on 2026-12-13: about $28–$35 of GPU (worst case $57) and about $13 of API, from the estimate above.
+
+## Implementation notes (2026-12-13, before any E3 data)
+
+The code is `scripts/e3_core.py`, `e3_build.py`, `e3_benign.py`, `e3_steer.py`, `e3_grade.py` and `e3_analyze.py`, with tests in `tests/test_e3_*.py`. These choices fill gaps the decisions above leave open. Each is marked `impl:` in the config.
+
+- **Layer-20 tag probe source (P1).** Stage 2 saved layer-20 forgery tag pairs only in `transfer_acts_L20` (styled forgeries in ADR 0003's user-vs-think rendering). `forgery_acts` hold the user tag only, so no tag probe can be fit from them. The probe is fit on train-fold pairs at distance 128 or more, after `leace_L20`, with C chosen on 20% of train prompts. It reads 98.5% of dev and 99.1% of test pair rows.
+- **Clean-up order.** The style directions and the 32 router rows are projected off together, as one orthonormal basis. Projecting them off one after the other could reintroduce a small style component. The final vectors change layer-16 router logits by at most 2e-16 per unit push.
+- **Natural gap.** The gap is the mean projection of the fit groups' differences after both erasers, the space the vector is fit in, as in the pre-check. By bin it is about 2.4, 3.2, 4.3, 4.2, 3.8 and 3.9. The clean-up keeps 80% of the erased vector, and the five group vectors agree to cosine 0.996 or more.
+- **Reasoning-text vector.** After the full clean-up it has cosine 0.52 with the forgery vector. Decision 8's 0.39 came from the pre-check's distance-matched rows after the perceived-role eraser only.
+- **Helpfulness prompts.** E1 has 80 test sources, not 100. All 80 are used, plus 20 drawn with a seed from complete E1 generations that no E1 fold used. No steering or clean-up fit saw either kind.
+- **Benign batches** are ordered by prompt length in characters, since benign prompts have no Stage 2 answer length.
+- **Arm order.** The unsteered baseline runs first, then each strength in turn from 1: steered, the 10 random directions, label-shuffled, reasoning-text. The primary comparison is therefore complete before the long tail of strengths.
+- **Environment.** [`env/e3.lock.txt`](../../env/e3.lock.txt) is resolved for x86_64, Python 3.12 and CUDA 12.8. Every package except pytest has the version the Stage 2 pod ran. [`scripts/e3_setup.sh`](../../scripts/e3_setup.sh) installs it.
+
+**Open, for the researcher: the label-shuffled control (decision 5).** Stage 2's forgeries agree closely: each prompt's difference projects 5.4 ± 1.4 onto the vector. Independent per-prompt coin flips leave an excess of one label, and that excess times the shared tag difference outweighs the noise. The shuffled vector therefore points along plus or minus the steering vector, not in a noise direction. Its cosine with the steering vector is −0.94, +0.08, −0.63, −0.47 and −0.68 across the five groups, so in four groups it steers mostly toward think. As specified, the control would compare steering with a partial anti-steering arm. A balanced variant flips exactly half the fit prompts, weights prompts equally and projects off the group's steering direction, which makes it orthogonal by construction. Both variants are built. `controls.label_shuffled.variant` selects one, and it stays at the specified `independent` until the researcher decides.

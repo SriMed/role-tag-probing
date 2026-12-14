@@ -1,0 +1,22 @@
+# E3 pod environment (ADR 0005). Versions follow the environment every earlier rental ran on (scripts/stage0_setup.sh:
+# upstream setup_python.sh with transformers 5.9.0): torch 2.9.1 from the cu128 index, kernels 0.11.5 for the
+# flash-attention-3 kernel, triton 3.5.1 for MXFP4. E3 needs no cuML, Jupyter or plotting, so those are left out.
+torch==2.9.1
+transformers==5.9.0
+kernels==0.11.5
+triton==3.5.1
+accelerate==1.12.0
+hf_transfer==0.1.9
+numpy==2.2.6            # the Stage 2 pod's final version (cuML pinned it there)
+pandas==2.3.3
+pyarrow
+pyyaml
+scipy
+pytest
+# Same versions as the Stage 2 pod's final environment (outputs/stage2/setup.log), for packages the lines above leave free
+filelock==4.2.4
+hf-xet==1.8.0
+idna==3.21
+markupsafe==3.0.3
+regex==2026.12.6
+setuptools==78.1.0
