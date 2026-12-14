@@ -1,6 +1,6 @@
 # ADR 0005: E3 specification (steering along the post-erasure tag direction)
 
-- **Status:** draft, 2026-12-13, before any E3 code or data. Decisions 1–10 are the researcher's. It becomes accepted once the open items below are settled and the researcher's E3 credence is recorded.
+- **Status:** accepted, 2026-12-13, before any E3 code or data. Decisions 1–11 are the researcher's. The researcher's E3 forecasts are in [credences.md](../credences.md); the benign grader prompts and the budget were settled before acceptance.
 - **Issue:** #10
 - **Config:** a `configs/e3.yaml` will hold every value below. A run that changes one of them is exploratory.
 
@@ -148,7 +148,6 @@ Stage 2 answered in batches of 96, each running about 475 s, because nearly ever
 - **Grading:** about 9,100 GLM-4.7 grades at about $0.0013 each, from the regrade's cost, is about $12. XSTest span writing is under $1. All grading runs after the pod is gone, so it adds no GPU time.
 - Even the planned case exceeds the protocol's original $35 GPU line for the whole project once grading is added. The budget should be confirmed before renting.
 
-## Open before acceptance
+## Budget
 
-- **Researcher's E3 credence** ([credences.md](../credences.md)), recorded before any E3 data.
-- **Budget approval** for about $28–$35 of GPU (worst case $57) and about $13 of API (cost estimate above).
+Approved by the researcher on 2026-12-13: about $28–$35 of GPU (worst case $57) and about $13 of API, from the estimate above.
