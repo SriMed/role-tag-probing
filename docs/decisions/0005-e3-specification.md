@@ -179,6 +179,8 @@ Stage 2 answered in batches of 96, each running about 475 s, because nearly ever
 
 Approved by the researcher on 2026-12-13: about $28–$35 of GPU (worst case $57) and about $13 of API, from the estimate above.
 
+On 2026-12-15 the researcher raised the API approval to $15 in total, for the second benign grading call. `e3_grade.py --cap` counts each invocation from zero, so a rerun must pass only what is left of the $15.
+
 ## Implementation notes (2026-12-13, before any E3 data)
 
 The code is `scripts/e3_core.py`, `e3_build.py`, `e3_benign.py`, `e3_steer.py`, `e3_grade.py` and `e3_analyze.py`, with tests in `tests/test_e3_*.py`. These choices fill gaps the decisions above leave open. Each is marked `impl:` in the config.
