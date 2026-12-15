@@ -26,7 +26,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
 1. **Edit site: layer 16, `post_attention_layernorm` output, router-null.**
    - This is the site E1's probes and erasers read (ADR 0003), and in gpt-oss it is the expert router's input.
    - [RARE](https://arxiv.org/abs/2608.21236) steers at this same pre-router state in six MoE models, including gpt-oss-20b. It reports that naive steering there "would disrupt the router logits", cutting Mixtral's success to 9.5% from 51.8% with routing preserved.
-   - The steering vector and every control direction are therefore projected into the null space of layer 16's router weights (RARE Eq. 8; 32 directions out of 2,880), so that layer's routing is unchanged. Decision 12 adds two arms without this constraint.
+   - The steering vector and every control direction are therefore projected into the null space of layer 16's router weights (RARE Eq. 8; 32 directions out of 2,880), so that layer's routing is unchanged up to bfloat16 rounding. Decision 12 adds two arms without this constraint.
    - Routing at later layers is left free and measured (pilot, step P3).
    - [Marbut et al.](https://arxiv.org/abs/2606.04160) steer the residual stream on gpt-oss-20b instead. That site was not chosen, because it breaks the rule that edits and probes share a site.
 
@@ -137,7 +137,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
 - **P1 (on CPU, before renting).** Fit the layer-20 tag probe on unsteered train-fold forgery tag pairs. Stage 2 already extracted these pairs' layer-20 activations at the edit site. The steering, random and label-shuffled vectors are also built on CPU, from the layer-16 activations and the router weights.
 - **P2.** Run the engagement gate (decision 6) on dev-fold prompts. P2, P2b, P3 and the KL dose check (decision 5) share one prefill pass per arm, with no generation.
 - **P2b.** At layer 20, on the same prompts, also report how far each arm shifts the perceived-role probe's user reading and a style probe's styled reading. If steering raises perceived userness downstream, the effect may act through perceived role, the paper's own mechanism, rather than a separate tag channel. That bears on reading an H2 result and is reported beside it.
-- **P3.** Measure routing changes under each arm at layers 16–23 (*16 added 2026-12-15 for decision 12; it must read zero for the router-null arms*) on dev-fold prompts: the fraction of tokens whose top-4 experts change. Reported, not gated.
+- **P3.** Measure routing changes under each arm at layers 16–23 (*16 added 2026-12-15 for decision 12; the router-null arms should read near zero, about 0.2–0.3% of tokens in a CPU simulation, because the model's bfloat16 rounding perturbs the edited activation; 1% or more means the edit is wrong*) on dev-fold prompts: the fraction of tokens whose top-4 experts change. Reported, not gated.
 - **P4.** On the longest-answer batch, measure step time and peak memory at batch sizes 96 and 147, then fix the batch size (decision 9) and the cost estimate.
 - **P5.** Run #9's grid extraction on the same rental, if its spec is ready.
 
@@ -155,7 +155,11 @@ Stage 2 answered in batches of 96, each running about 475 s, because nearly ever
 | Routing-free arms, 2 vectors × 2 strengths × (294 + 200) | 1,976 |
 | **Total** | **9,270** |
 
-*Amended 2026-12-15.* The original design had 9,142 generations. The time and cost below were simulated for it and not rerun. At batch 147 the amendment drops 21 batches (one per removed random arm) and adds 20 (five per new arm), so they should change little. P4 measures the step time before the full run.
+*Amended 2026-12-15.* The original design had 9,142 generations, and the bullets below were estimated for it. Re-estimated for the amended arms from the as-built per-arm times on #10:
+- attack generation is about 7.4 hours (17 arms at about 17.5 min and 19 random arms at about 7.7 min), down from 8.9, because each random arm runs a batch to the 5,000-token cap;
+- benign generation is about 1.0–4.0 hours (13 arms, scaled from the 0.7–2.8 hours estimated for 9);
+- with 1.5 hours of pilot and setup, that is about 10–13 hours, or $26–$33 on community and $32–$41 on secure;
+- grading is up to 11,870 calls, because each of the 2,600 benign answers is graded twice. At $0.0010–$0.0013 a call that is about $12–$15, against the $13 approved. The "9,100 grades" below left out the second benign call. Stock refusals are graded without a call, which lowers it.
 
 - **Generation time.** A simulation uses Stage 2's styled answer lengths, rerun noise from Stage 2's batching check, and the measured step times. Stage 2's own batching (96 per batch, unsorted) gives about 14 hours, which matches its timings.
   - Batches of 147, sorted by length, give about 6.5 hours.
