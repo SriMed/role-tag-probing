@@ -284,4 +284,5 @@ def test_batch_size_choice_extrapolates_cache_growth_and_keeps_headroom():
     assert c.choose_batch(runs, total, headroom=0.10, fallback=96, max_new=5000) == 96  # 147 needs ~86 GB > 84.6
     runs[147]["kv"] = (3e9, 7e9)
     assert c.choose_batch(runs, total, headroom=0.10, fallback=96, max_new=5000) == 147
+    assert c.choose_batch(runs, total, headroom=0.10, fallback=96, max_new=5000, workers=2) == 96
     assert c.choose_batch({147: {"oom": True}}, total, headroom=0.10, fallback=96, max_new=5000) == 96

@@ -310,7 +310,9 @@ def predict_peak(run: dict, max_new: int) -> float:
     return float(run["peak"] + (k2 - k1) / (n2 - n1) * (max_new - n2))
 
 
-def choose_batch(runs: dict, total: float, headroom: float, fallback: int, max_new: int) -> int:
-    """The largest measured batch size whose predicted peak fits in (1 - headroom) of the card, else the fallback."""
-    ok = [b for b, r in runs.items() if not r.get("oom") and predict_peak(r, max_new) <= (1 - headroom) * total]
+def choose_batch(runs: dict, total: float, headroom: float, fallback: int, max_new: int,
+                 workers: int = 1) -> int:
+    """The largest measured batch size whose predicted peak, times the workers sharing the card, fits in
+    (1 - headroom) of it, else the fallback."""
+    ok = [b for b, r in runs.items() if not r.get("oom") and workers * predict_peak(r, max_new) <= (1 - headroom) * total]
     return max(ok) if ok else fallback

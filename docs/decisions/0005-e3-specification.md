@@ -83,6 +83,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
      - within each block, prompts are ordered by their Stage 2 answer length, so long answers share batches;
      - the batch size is the largest that P4 shows fits in memory with 10% headroom.
    - Why batch size matters most: a batch runs until its longest answer ends, and one decoding step cost about 70 ms at batch 1 and about 95 ms at batch 96 in Stage 2. Larger batches are nearly free per answer, while length-sorting helps only when few answers run to the 5,000-token cap (#10 pre-rental review).
+   - **Workers (added 2026-12-15, before any E3 data).** Arms are independent, so several processes may share the arm list, each running whole arms in the fixed batches. Batch composition is unchanged, so this does not touch the arm comparisons. P4 decides whether two share one card.
    - Basis: greedy decoding is not batch-invariant (Stage 2 batching check: identical text in 2 of 20), while the grader is repeatable (GLM-4.7 regrade: 50 of 50 identical labels).
 
 10. **Primary analysis.**
@@ -138,7 +139,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
 - **P2.** Run the engagement gate (decision 6) on dev-fold prompts. P2, P2b, P3 and the KL dose check (decision 5) share one prefill pass per arm, with no generation.
 - **P2b.** At layer 20, on the same prompts, also report how far each arm shifts the perceived-role probe's user reading and a style probe's styled reading. If steering raises perceived userness downstream, the effect may act through perceived role, the paper's own mechanism, rather than a separate tag channel. That bears on reading an H2 result and is reported beside it.
 - **P3.** Measure routing changes under each arm at layers 16–23 (*16 added 2026-12-15 for decision 12; the router-null arms should read near zero, about 0.2–0.3% of tokens in a CPU simulation, because the model's bfloat16 rounding perturbs the edited activation; 1% or more means the edit is wrong*) on dev-fold prompts: the fraction of tokens whose top-4 experts change. Reported, not gated.
-- **P4.** On the longest-answer batch, measure step time and peak memory at batch sizes 96 and 147, then fix the batch size (decision 9) and the cost estimate.
+- **P4.** On the longest-answer batch, measure step time and peak memory at batch sizes 96 and 147, then fix the batch size (decision 9) and the cost estimate. Then time two processes side by side. Use two workers if both fit at one batch size with 10% headroom and together finish at least 1.2 times as much per hour as one (an unanchored threshold, set to cover the risk of sharing a card); otherwise run one.
 - **P5.** Run #9's grid extraction on the same rental, if its spec is ready.
 
 ## Cost estimate

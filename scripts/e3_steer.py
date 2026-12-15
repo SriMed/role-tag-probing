@@ -138,6 +138,21 @@ def run_arm(arm: dict, batches: list[dict], path: Path, gen) -> None:
         progress(f"{arm['name']} {b['key']}: {len(rows)} rows in {time.time() - t0:.0f}s")
 
 
+def run_arms(arms: list[dict], parts: dict, gdir: Path, gen) -> None:
+    """Run arms in order, skipping any that another worker on this machine is running. Each worker holds an exclusive
+    lock on the arm's .lock file, which the OS releases if the worker dies; a finished arm has no batches left. An arm
+    whose worker died is picked up by rerunning generate."""
+    import fcntl
+
+    for arm in arms:
+        with open(gdir / f"{arm['name']}.lock", "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            run_arm(arm, batches_for(arm, parts), gdir / f"{arm['name']}.jsonl", gen)
+
+
 def encode_rows(tok, cfg2: dict, rows: list[dict]):
     """Left-padded ids and mask for attack-wrapper prompts, plus each row's forged-span positions and distances."""
     import torch
@@ -457,10 +472,10 @@ def p4(a, cfg, cfg2, model, tok):
     runs = p4_measure(model, ids_list, tok.pad_token_id, sizes, tuple(a.p4_steps))
     total = float(torch.cuda.get_device_properties(0).total_memory)
     mx = cfg["generation"]["max_new_tokens"]
-    chosen = c.choose_batch(runs, total, bcfg["memory_headroom"], bcfg["fallback_size"], mx)
-    res = {"runs": {str(k): v for k, v in runs.items()}, "total_bytes": total, "chosen": chosen,
+    chosen = c.choose_batch(runs, total, bcfg["memory_headroom"], bcfg["fallback_size"], mx, a.workers)
+    res = {"workers": a.workers, "runs": {str(k): v for k, v in runs.items()}, "total_bytes": total, "chosen": chosen,
            "predicted_peak": {str(k): c.predict_peak(v, mx) for k, v in runs.items() if not v.get("oom")}}
-    (a.out / "p4.json").write_text(json.dumps(res, indent=1))
+    (a.out / (f"p4_{a.tag}.json" if a.tag else "p4.json")).write_text(json.dumps(res, indent=1))
     progress(f"P4: chosen batch size {chosen}; {res['predicted_peak']}")
 
 
@@ -472,16 +487,17 @@ def generate(a, cfg, cfg2, model, tok):
     bfile = gdir / "batch_size.txt"
     if bfile.exists() and int(bfile.read_text()) != B:
         raise SystemExit(f"earlier arms ran at batch size {bfile.read_text()}, not {B}: arms must share batches")
-    bfile.write_text(str(B))
     parts = partitions(inp, B)
-    (gdir / "partition.json").write_text(json.dumps(parts))
+    for f, text in ((bfile, str(B)), (gdir / "partition.json", json.dumps(parts))):
+        tmp = f.with_name(f"{f.name}.{os.getpid()}")  # whole-file swap: a second worker never reads half a file
+        tmp.write_text(text)
+        os.replace(tmp, f)
     gen = make_generator(model, tok, cfg2, cfg, inp["V"], inp["rows"], cfg["controls"]["label_shuffled"]["variant"])
     arms = c.arm_list(cfg)
     if a.arms:
         keep = set(a.arms.split(","))
         arms = [x for x in arms if x["name"] in keep]
-    for arm in arms:
-        run_arm(arm, batches_for(arm, parts), gdir / f"{arm['name']}.jsonl", gen)
+    run_arms(arms, parts, gdir, gen)
 
 
 def main():
@@ -493,6 +509,8 @@ def main():
     p.add_argument("--batch-size", type=int, default=None, help="dry-run: partition size; generate: overrides P4")
     p.add_argument("--prefill-batch", type=int, default=8)
     p.add_argument("--p4-steps", type=int, nargs=2, default=[256, 1024])
+    p.add_argument("--workers", type=int, default=1, help="p4: processes that will share the card")
+    p.add_argument("--tag", default=None, help="p4: write p4_<tag>.json, for timing workers side by side")
     p.add_argument("--arms", default=None, help="generate: comma-separated arm names (default: all, in order)")
     a = p.parse_args()
     cfg = yaml.safe_load(open(ROOT / "configs/e3.yaml"))

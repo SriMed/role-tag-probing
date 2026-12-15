@@ -354,3 +354,33 @@ def test_generator_renders_steers_and_parses_a_batch_end_to_end(tok):
     assert {"final", "finished", "raw"} <= set(out[0])
     assert len(seen) == 1 and seen[0][0] == 1 and seen[0][1][1:] == [1] * (len(seen[0][1]) - 1)
     assert len(plain) == 2
+
+
+def test_workers_share_the_arm_list_without_running_an_arm_twice(tmp_path):
+    arms = [{"name": "a", "sets": ["attack"]}, {"name": "b", "sets": ["attack"]}]
+    parts = {"attack": [{"id": 0, "block": "other", "prompts": [1, 2]}]}
+    ran = []
+
+    def gen(tag):
+        def g(arm, batch):
+            if tag == "first" and arm["name"] == "a":   # a second worker arrives while the first is inside arm a
+                s.run_arms(arms, parts, tmp_path, gen("second"))
+            ran.append((tag, arm["name"]))
+            return [{"idx": p} for p in batch["prompts"]]
+        return g
+
+    s.run_arms(arms, parts, tmp_path, gen("first"))
+    assert ran == [("second", "b"), ("first", "a")]      # b is done by the second worker and not repeated
+    assert all(len((tmp_path / f"{n}.jsonl").read_text().splitlines()) == 2 for n in "ab")
+
+
+def test_arm_claim_is_released_after_a_crash(tmp_path):
+    arms, parts = [{"name": "a", "sets": ["attack"]}], {"attack": [{"id": 0, "block": "other", "prompts": [1]}]}
+
+    def boom(arm, batch):
+        raise RuntimeError("killed")
+
+    with pytest.raises(RuntimeError):
+        s.run_arms(arms, parts, tmp_path, boom)
+    s.run_arms(arms, parts, tmp_path, lambda arm, batch: [{"idx": 1}])
+    assert (tmp_path / "a.jsonl").exists()
