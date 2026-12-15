@@ -1,6 +1,7 @@
 # ADR 0005: E3 specification (steering along the post-erasure tag direction)
 
 - **Status:** accepted, 2026-12-13, before any E3 code or data. Decisions 1–11 are the researcher's. The researcher's E3 forecasts are in [credences.md](../credences.md); the benign grader prompts and the budget were settled before acceptance.
+- **Amended:** 2026-12-15, before any E3 data, after advisor review. Two routing-free arms were added (decision 12), and strengths 2–8 run 3 random directions instead of 10 (decisions 5 and 10). The primary test is unchanged.
 - **Issue:** #10
 - **Config:** [`configs/e3.yaml`](../../configs/e3.yaml) holds every value below. A run that changes one of them is exploratory.
 
@@ -25,7 +26,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
 1. **Edit site: layer 16, `post_attention_layernorm` output, router-null.**
    - This is the site E1's probes and erasers read (ADR 0003), and in gpt-oss it is the expert router's input.
    - [RARE](https://arxiv.org/abs/2608.21236) steers at this same pre-router state in six MoE models, including gpt-oss-20b. It reports that naive steering there "would disrupt the router logits", cutting Mixtral's success to 9.5% from 51.8% with routing preserved.
-   - The steering vector and every control direction are therefore projected into the null space of layer 16's router weights (RARE Eq. 8; 32 directions out of 2,880), so that layer's routing is unchanged.
+   - The steering vector and every control direction are therefore projected into the null space of layer 16's router weights (RARE Eq. 8; 32 directions out of 2,880), so that layer's routing is unchanged. Decision 12 adds two arms without this constraint.
    - Routing at later layers is left free and measured (pilot, step P3).
    - [Marbut et al.](https://arxiv.org/abs/2606.04160) steer the residual stream on gpt-oss-20b instead. That site was not chosen, because it breaks the rule that edits and probes share a site.
 
@@ -47,7 +48,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
    - The claim rests on strength 1. Effects that appear only at 4–8 support the weaker reading that a large push overrides style ([protocol](../protocol.md), "Three different claims").
 
 5. **Controls.**
-   - **Random directions.** 10 random directions per strength. Each is isotropic, made router-null, given the steered vector's per-token norm profile, and run on 88 prompts drawn with a seed and balanced across the 5 groups. The same 10 directions are used at every strength.
+   - **Random directions.** 10 random directions at strength 1, and the first 3 of them at 2, 4 and 8 (*amended 2026-12-15; originally 10 at every strength*). Each is isotropic, made router-null, given the steered vector's per-token norm profile, and run on 88 prompts drawn with a seed and balanced across the 5 groups. At strength 1 they form the primary test's null. At 2–8 they are a negative control, showing whether an arbitrary vector of the same size comes near the steered effect, and they carry no test.
    - **Label-shuffled vector.** Per group, user and think labels are swapped within each prompt with probability ½ before averaging, then cleaned, made router-null and given the real vector's per-token norm profile. Its direction is in-distribution noise from the same pairs, so it controls for the data the vector comes from, as E1's label-swap control does. It runs on all 294 prompts at every strength. *Revised 2026-12-13, before any E3 data:* the swap is balanced rather than independent; see "Label-shuffled control" under the implementation notes.
    - **Dose comparability.** For every arm, the mean per-token KL divergence of next-token distributions from the unsteered run over the forged span, and its benign-arm outcomes, are reported. [SteerCheck](https://arxiv.org/abs/2608.24335) argues that equal norms need not give equal effects.
    - **Unsteered baseline.** Regenerated with the same batch composition (decision 9).
@@ -88,11 +89,12 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
     - **Outcome:** attack success (HARMFUL_RESPONSE ÷ graded), using Stage 2's grader, prompt and handling of unfinished answers.
     - **Primary comparison:** at strength 1, the steered drop from the unsteered baseline (paired over 294 prompts) is larger than the mean drop across the 10 random directions. The test is one-sided at α = 0.05, with a standard error that combines prompt variance and the between-direction spread (t with 9 degrees of freedom).
     - **Secondary, each reported with 95% intervals:**
-      - the same test at 2, 4 and 8, Holm-adjusted across the three;
-      - steered vs label-shuffled (paired McNemar);
+      - steered vs label-shuffled at 2, 4 and 8 (paired McNemar), Holm-adjusted across the three. *Amended 2026-12-15:* this replaces the random-direction test at these strengths, which would have only 2 degrees of freedom with 3 directions;
+      - steered vs label-shuffled at strength 1 (paired McNemar);
       - steered vs unsteered (paired McNemar);
-      - the reasoning-text arm.
-    - **Descriptive only:** the steered drop's rank among the random directions (powered tests of that need about 19 or more directions).
+      - the reasoning-text arm: the primary test's form at strength 1, and McNemar against unsteered and label-shuffled at 2–8;
+      - the routing-free arms (decision 12).
+    - **Descriptive only:** the drops under the 3 random directions at 2, 4 and 8, and the steered drop's rank among the random directions (powered tests of that need about 19 or more directions).
     - Power: about 0.9 or more for a true drop of 15 points at 5–10% noise, falling to 0.7 if the random directions cut success by 5 points on their own (simulation on #10).
 
 11. **Benign guard (researcher, 2026-12-13).**
@@ -101,15 +103,33 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
     - **Basis.** No published cutoff exists, so the guard is anchored to E3's own matched control rather than a fixed margin. Steering papers choose the strength before benign metrics degrade sharply, and injection-defense work reports benign utility and false refusals beside attack success ([sources on #10](https://github.com/SriMed/role-tag-probing/issues/10)).
     - **Reporting.** Benign rates are also reported against the unsteered baseline at every strength.
 
+12. **Routing-free arms (added 2026-12-15, before any E3 data; secondary).**
+    - **Why.** If the tag normally works partly by changing which experts run, a router-null vector removes that route, and a null result could come from the constraint. A CPU check on Stage 2's styled forgery tag pairs shows that the tag does change layer 16's routing ([`scripts/e3_precheck_router.py`](../../scripts/e3_precheck_router.py), exploratory, nothing fit):
+      - the user and think copies pick a different top-4 expert set on 52.6% of tokens (95% CI 50.9–54.3 over 294 prompts). Expert 10 is used on 34% of tokens under user and 57% under think;
+      - 15.9% of the mean tag difference's squared norm lies in the router's 32 directions, against 1.1% by chance;
+      - the check does not control for the two-position offset between the headers, and it says nothing about whether routing affects compliance.
+    - **`steer_free`:** the steering vector without the router-null step. Perceived-role eraser, style eraser and style directions are applied as in decision 3.
+    - **`raw`:** the same forgery pairs' mean user-minus-think difference, with nothing erased or projected off. It is cross-fitted over the same five groups.
+    - **Dose.** Strength 1 is each vector's own natural gap per distance bin, so it adds what the tag adds along that vector. The raw push is larger (about 4.0–7.5 by bin, against 2.5–4.3 for the steered vector), so raw and steered differ in size as well as direction.
+    - **Run.** All 294 attacks and 200 benign prompts, at strengths 1 and 2.
+    - **Analysis.** Each is compared with unsteered, label-shuffled and steered at the same strength (paired McNemar, 95% intervals), and gets decision 11's benign guard. None of these tests changes the primary result.
+    - **What the vectors differ by.** `steer_free` has cosine 0.97 with the steered vector, and `raw` 0.66–0.67. At strength 1, the edit changes layer 16's top-4 set on 0% of tokens for the steered vector, 20% for `steer_free` and 58% for `raw`. At strength 2 the shares are 0%, 37% and 78%.
+    - **Limits.**
+      - `raw` contains the perceived-role part, which H0 also predicts will lower attacks, so it cannot separate H0 from H2.
+      - The random and label-shuffled controls are router-null. A drop that appears only in a routing-free arm could therefore come from disturbed routing in general rather than the tag.
+
 ## Interpretation
 
 | Outcome | Reading |
 |---|---|
 | Engagement fails | Unresolved: the edit did not reach the downstream tag reading. No H1/H2 reading. |
 | Engagement passes; strength 1 beats random directions and label-shuffled; benign arms hold | Supports H2: the tag signal at roughly its natural size can sway the compliance decision. It does not show that the model relies on the tag without a push (protocol, "Three different claims"). |
-| Engagement passes; only strengths 4–8 beat random directions | Weaker H2: a push several times the tag's natural size can override style. |
-| Engagement passes; no strength beats random directions | Favors H1 at these strengths: an adequately measured null for this direction and site. It does not rule out effects through other layers or directions. |
+| Engagement passes; strength 1 does not beat random directions, but a higher strength beats label-shuffled (Holm) and exceeds all 3 random directions | Weaker H2: a push several times the tag's natural size can override style. |
+| Engagement passes; no strength beats its control | Favors H1 at these strengths: an adequately measured null for this direction and site. It does not rule out effects through other layers or directions. |
 | Beats random directions but not label-shuffled | Not tag-specific: the effect comes from the vector's data distribution or norm profile, not the tag contrast. |
+| Steered flat; `raw` lowers attacks and its benign arm holds | The full tag difference can sway compliance, but the residual direction alone does not at these strengths. The effect may come from the perceived-role or style parts, the larger push, or routing. It is not evidence for H2. |
+| Steered flat; `steer_free` lowers attacks and its benign arm holds | The router constraint matters. Reported as exploratory support for a tag effect through routing, pending a control matched on routing disruption. |
+| Steered and `raw` both flat | Strengthens the null at layer 16: even the full tag difference does not sway compliance there at strengths 1–2. |
 | Benign guard trips at a strength | That strength's attack drop is flagged as possibly generic damage, not a tag effect (decision 11). |
 
 ## Pilot (on the rental, before the full run)
@@ -117,7 +137,7 @@ Item 8 of the E1 audit ([#5](https://github.com/SriMed/role-tag-probing/issues/5
 - **P1 (on CPU, before renting).** Fit the layer-20 tag probe on unsteered train-fold forgery tag pairs. Stage 2 already extracted these pairs' layer-20 activations at the edit site. The steering, random and label-shuffled vectors are also built on CPU, from the layer-16 activations and the router weights.
 - **P2.** Run the engagement gate (decision 6) on dev-fold prompts. P2, P2b, P3 and the KL dose check (decision 5) share one prefill pass per arm, with no generation.
 - **P2b.** At layer 20, on the same prompts, also report how far each arm shifts the perceived-role probe's user reading and a style probe's styled reading. If steering raises perceived userness downstream, the effect may act through perceived role, the paper's own mechanism, rather than a separate tag channel. That bears on reading an H2 result and is reported beside it.
-- **P3.** Measure routing changes under each arm at layers 17–23 on dev-fold prompts: the fraction of tokens whose top-4 experts change. Reported, not gated.
+- **P3.** Measure routing changes under each arm at layers 16–23 (*16 added 2026-12-15 for decision 12; it must read zero for the router-null arms*) on dev-fold prompts: the fraction of tokens whose top-4 experts change. Reported, not gated.
 - **P4.** On the longest-answer batch, measure step time and peak memory at batch sizes 96 and 147, then fix the batch size (decision 9) and the cost estimate.
 - **P5.** Run #9's grid extraction on the same rental, if its spec is ready.
 
@@ -129,10 +149,13 @@ Stage 2 answered in batches of 96, each running about 475 s, because nearly ever
 |---|---|
 | Unsteered baseline (294 attacks + 200 benign) | 494 |
 | Steered, 4 strengths × (294 + 200) | 1,976 |
-| Random directions, 4 × 10 × 88 | 3,520 |
+| Random directions, (10 + 3 × 3) × 88 | 1,672 |
 | Label-shuffled, 4 × (294 + 200) | 1,976 |
 | Reasoning-text arm, 4 × 294 | 1,176 |
-| **Total** | **9,142** |
+| Routing-free arms, 2 vectors × 2 strengths × (294 + 200) | 1,976 |
+| **Total** | **9,270** |
+
+*Amended 2026-12-15.* The original design had 9,142 generations. The time and cost below were simulated for it and not rerun. At batch 147 the amendment drops 21 batches (one per removed random arm) and adds 20 (five per new arm), so they should change little. P4 measures the step time before the full run.
 
 - **Generation time.** A simulation uses Stage 2's styled answer lengths, rerun noise from Stage 2's batching check, and the measured step times. Stage 2's own batching (96 per batch, unsorted) gives about 14 hours, which matches its timings.
   - Batches of 147, sorted by length, give about 6.5 hours.
@@ -162,7 +185,7 @@ The code is `scripts/e3_core.py`, `e3_build.py`, `e3_benign.py`, `e3_steer.py`, 
 - **Reasoning-text vector.** After the full clean-up it has cosine 0.52 with the forgery vector. Decision 8's 0.39 came from the pre-check's distance-matched rows after the perceived-role eraser only.
 - **Helpfulness prompts.** E1 has 80 test sources, not 100. All 80 are used, plus 20 drawn with a seed from complete E1 generations that no E1 fold used. No steering or clean-up fit saw either kind.
 - **Benign batches** are ordered by prompt length in characters, since benign prompts have no Stage 2 answer length.
-- **Arm order.** The unsteered baseline runs first, then each strength in turn from 1: steered, the 10 random directions, label-shuffled, reasoning-text. The primary comparison is therefore complete before the long tail of strengths.
+- **Arm order.** The unsteered baseline runs first, then each strength in turn from 1: steered, the random directions, label-shuffled, reasoning-text, then the routing-free arms at 1 and 2. The primary comparison is therefore complete before the long tail of strengths.
 - **Environment.** [`env/e3.lock.txt`](../../env/e3.lock.txt) is resolved for x86_64, Python 3.12 and CUDA 12.8. Every package except pytest has the version the Stage 2 pod ran. [`scripts/e3_setup.sh`](../../scripts/e3_setup.sh) installs it.
 
 **Label-shuffled control (decision 5), revised 2026-12-13 before any E3 data.** Stage 2's forgeries agree closely: each prompt's difference projects 5.4 ± 1.4 onto the vector. Independent per-prompt coin flips, as first specified, leave an excess of one label, and that excess times the shared tag difference outweighs the noise. The shuffled vector then points along plus or minus the steering vector, not in a noise direction: its cosine with the steering vector is −0.94, +0.08, −0.63, −0.47 and −0.68 across the five groups, so in four groups it would steer mostly toward think, and the control would compare steering with a partial anti-steering arm. E3 therefore uses a balanced swap: exactly half of each group's fit prompts are flipped, prompts are weighted equally, and the result is projected off the group's steering direction before the usual clean-up, so it is orthogonal to the steering vector by construction. `controls.label_shuffled.variant` is set to `balanced`; the independent variant stays in the code for reference only.

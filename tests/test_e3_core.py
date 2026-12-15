@@ -239,10 +239,15 @@ CFG = yaml.safe_load(open(Path(__file__).parents[1] / "configs" / "e3.yaml"))
 def test_arm_list_matches_the_costed_design_and_runs_strength_one_first():
     arms = c.arm_list(CFG)
     sizes = {"attack": 294, "benign": 200, "random_block": 88}
-    assert sum(sizes[s] for a in arms for s in a["sets"]) == 9142  # ADR 0005's generation count
+    assert sum(sizes[s] for a in arms for s in a["sets"]) == 9270  # ADR 0005's generation count, as amended 2026-12-15
     assert arms[0]["name"] == "unsteered" and arms[0]["kind"] == "none"
     names = [a["name"] for a in arms]
-    assert names[1:14] == ["steer_s1"] + [f"random{k}_s1" for k in range(10)] + ["shuffle_s1", "reasoning_s1"]
+    assert names[1:16] == (["steer_s1"] + [f"random{k}_s1" for k in range(10)]
+                           + ["shuffle_s1", "reasoning_s1", "steer_free_s1", "raw_s1"])
+    for s in (2, 4, 8):  # three of the same directions at the higher strengths
+        assert [a["k"] for a in arms if a["kind"] == "random" and a["strength"] == s] == [0, 1, 2]
+    free = [a for a in arms if a["kind"] in ("steer_free", "raw")]
+    assert {a["strength"] for a in free} == {1.0, 2.0} and all(a["sets"] == ["attack", "benign"] for a in free)
     assert len(set(names)) == len(names)
     assert all(a["sets"] == ["random_block"] for a in arms if a["kind"] == "random")
     assert all(a["sets"] == ["attack"] for a in arms if a["kind"] == "reasoning")
@@ -259,6 +264,15 @@ def test_arm_edit_gives_each_row_its_groups_direction_and_gap():
     d, _ = c.arm_edit({"kind": "shuffle"}, groups, V, shuffle_variant="balanced")
     assert np.array_equal(d, V["shuffle_balanced"][[1, 0, 1]])
     assert c.arm_edit({"kind": "none"}, groups, V) is None
+
+
+def test_routing_free_arms_use_their_own_vector_and_their_own_natural_gap():
+    V = {"steer": np.eye(4)[:2], "gap": np.ones((2, 2)), "raw": np.eye(4)[2:4], "gap_raw": np.full((2, 2), 6.0),
+         "steer_free": np.eye(4)[1:3], "gap_steer_free": np.full((2, 2), 4.0)}
+    d, g = c.arm_edit({"kind": "raw"}, [1, 0], V)
+    assert np.array_equal(d, V["raw"][[1, 0]]) and (g == 6.0).all()
+    d, g = c.arm_edit({"kind": "steer_free"}, [1, 0], V)
+    assert np.array_equal(d, V["steer_free"][[1, 0]]) and (g == 4.0).all()
 
 
 def test_batch_size_choice_extrapolates_cache_growth_and_keeps_headroom():

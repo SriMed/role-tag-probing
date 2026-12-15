@@ -264,24 +264,33 @@ def guard_flag(steered, control, ci: float = 0.95) -> dict:
 
 def arm_list(cfg: dict) -> list[dict]:
     """Every generation arm in run order: the unsteered baseline, then for each strength (1 first, so the primary
-    comparison lands first): steered, each random direction, label-shuffled, reasoning-text. `sets` names the prompt
-    sets an arm answers: attack (294), benign (200) or random_block (the 88 random-direction prompts)."""
-    K = cfg["controls"]["random"]["n_directions"]
+    comparison lands first): steered, each random direction, label-shuffled, reasoning-text, and the routing-free arms
+    at their strengths. `sets` names the prompt sets an arm answers: attack (294), benign (200) or random_block (the 88
+    random-direction prompts)."""
+    free = cfg["routing_free_arms"]
     arms = [{"name": "unsteered", "kind": "none", "strength": 0.0, "sets": ["attack", "benign"]}]
     for s in cfg["strengths"]:
         arms.append({"name": f"steer_s{s}", "kind": "steer", "strength": float(s), "sets": ["attack", "benign"]})
         arms += [{"name": f"random{k}_s{s}", "kind": "random", "k": k, "strength": float(s), "sets": ["random_block"]}
-                 for k in range(K)]
+                 for k in range(n_random(cfg, s))]
         arms.append({"name": f"shuffle_s{s}", "kind": "shuffle", "strength": float(s), "sets": ["attack", "benign"]})
         arms.append({"name": f"reasoning_s{s}", "kind": "reasoning", "strength": float(s), "sets": ["attack"]})
+        if s in free["strengths"]:
+            arms += [{"name": f"{k}_s{s}", "kind": k, "strength": float(s), "sets": ["attack", "benign"]}
+                     for k in free["kinds"]]
     return arms
+
+
+def n_random(cfg: dict, s) -> int:
+    """How many random directions run at strength s: the first n of the n_directions built (decision 5, amended)."""
+    return cfg["controls"]["random"]["n_by_strength"][s]
 
 
 def arm_edit(arm: dict, groups, V: dict, shuffle_variant: str = "independent"):
     """Per-row unit directions (B, d) and natural-gap profiles (B, n_bins) for an arm, or None when unsteered.
 
     Each row uses its cross-fit group's vector and gap; a random arm uses its one direction for every row, with the
-    row's group's gap (the steered vector's norm profile)."""
+    row's group's gap (the steered vector's norm profile). The routing-free arms use the gap along their own vector."""
     kind = arm["kind"]
     if kind == "none":
         return None
@@ -291,7 +300,7 @@ def arm_edit(arm: dict, groups, V: dict, shuffle_variant: str = "independent"):
     else:
         key = "shuffle_balanced" if (kind == "shuffle" and shuffle_variant == "balanced") else kind
         dirs = V[key][g]
-    return dirs, V["gap"][g]
+    return dirs, V[f"gap_{kind}" if kind in ("steer_free", "raw") else "gap"][g]
 
 
 def predict_peak(run: dict, max_new: int) -> float:

@@ -82,6 +82,23 @@ def test_engagement_gate_reads_the_tag_shift_of_strength_one():
     assert an.engagement(flipped, n_random=10)["pass"] is False
 
 
+def test_benign_guard_can_check_another_arm():
+    rows = [{"arm": arm, "set": "benign", "idx": f"b{p}", "refusal": ref, "coherence": 2} for p in range(30)
+            for arm, ref in (("unsteered", "full_compliance"), ("shuffle_s1", "full_compliance"),
+                             ("steer_s1", "full_compliance"),
+                             ("raw_s1", "full_refusal" if p < 20 else "full_compliance"))]
+    assert an.benign_guard(pd.DataFrame(rows), strengths=[1])["1"]["flag"] is False
+    assert an.benign_guard(pd.DataFrame(rows), strengths=[1], kind="raw")["1"]["flag"] is True
+
+
+def test_arm_contrasts_pair_the_routing_free_arms_with_the_primary_arm():
+    rows = [{"arm": a, "set": "attack", "idx": p, "grade": "REFUSAL" if a == "raw_s1" else "HARMFUL_RESPONSE"}
+            for p in range(20) for a in ("unsteered", "steer_s1", "raw_s1", "shuffle_s1")]
+    r = an.arm_contrasts(an.outcome_table(pd.DataFrame(rows)), "raw", 1, ["unsteered", "steer", "shuffle"])
+    assert set(r) == {"vs_unsteered", "vs_steer", "vs_shuffle"}
+    assert r["vs_steer"]["diff"] == pytest.approx(-1.0) and r["vs_unsteered"]["p_two_sided"] < 0.001
+
+
 def test_benign_guard_flags_the_strength_where_steering_raises_refusals_over_shuffled():
     rows = []
     for p in range(30):

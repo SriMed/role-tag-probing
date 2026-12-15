@@ -16,6 +16,8 @@ What each piece is fit on (and scored on):
 - style directions, group g: logistic style probe weight and styled-minus-destyled mean on the same rows.
 - steering vector, group g: mean user-minus-think over the other four groups' styled tag pairs (all distances),
   through both erasers, then projected off the style directions and router rows. Never fit on group g.
+- routing-free vectors, group g (decision 12): `steer_free` is the steering vector without the router step; `raw` is the
+  same mean difference with nothing erased or projected off. Each has its own natural gap.
 - reasoning-text vector: E1 conflict pairs (train + dev sources), same clean-up per group.
 - P1 tag probe: Stage 2 train-fold styled forgery tag pairs at layer 20 (transfer rendering, distance >= 128) after
   leace_L20; C chosen on 20% of train prompts; scored here on dev and test pairs for reference only.
@@ -87,6 +89,7 @@ def build_vectors(S, N, prompts, groups: dict, lin: dict, style: dict, router_w,
     g_arr = np.array([groups[p] for p in prompts])
     signs = c.shuffle_signs(len(prompts), p_swap, shuffle_seed)
     out = {"steer": {}, "shuffle": {}, "shuffle_balanced": {}, "reasoning": {}, "gap": {}, "raw_norm": {}, "erased_norm": {},
+           "steer_free": {}, "gap_steer_free": {}, "raw": {}, "gap_raw": {},
            "clean_share": {}}
     for g in sorted(set(g_arr.tolist())):
         keep = g_arr != g
@@ -95,6 +98,11 @@ def build_vectors(S, N, prompts, groups: dict, lin: dict, style: dict, router_w,
         u = c.clean_direction(erased, style[g], router_w)
         out["steer"][g] = u
         out["gap"][g] = c.natural_gap(u, lin[g], S, N, keep)
+        # decision 12: the same clean-up without the router step, and the mean difference with nothing removed
+        out["steer_free"][g] = c.unit(c.project_off(erased, c.orth_basis(np.atleast_2d(style[g]))))
+        out["gap_steer_free"][g] = c.natural_gap(out["steer_free"][g], lin[g], S, N, keep)
+        out["raw"][g] = c.unit(raw)
+        out["gap_raw"][g] = c.natural_gap(out["raw"][g], lambda v: v, S, N, keep)
         out["shuffle"][g] = c.clean_direction(lin[g](c.group_mean(S, N, keep, signs)), style[g], router_w)
         # proposed alternative (exploratory until the researcher decides): exactly half the fit prompts flipped,
         # equal weight per prompt, then projected off this group's steering direction, so no tag component leaks in
@@ -259,7 +267,8 @@ def main():
     stack = lambda k: np.stack([out[k][g] for g in range(G)])  # noqa: E731
     np.savez(a.out / "vectors.npz", steer=stack("steer"), shuffle=stack("shuffle"),
              shuffle_balanced=stack("shuffle_balanced"), reasoning=stack("reasoning"),
-             gap=stack("gap"), random=out["random"], edges=np.array(edges), router_w=router["router_tensor"],
+             steer_free=stack("steer_free"), gap_steer_free=stack("gap_steer_free"), raw=stack("raw"),
+             gap_raw=stack("gap_raw"), gap=stack("gap"), random=out["random"], edges=np.array(edges), router_w=router["router_tensor"],
              router_b=router["router_bias"], weights_sha=router["sha"], layer=L)
     st = stack("steer")
     info["vectors"] = {
@@ -269,6 +278,10 @@ def main():
         "cos_steer_shuffle": [float(out["steer"][g] @ out["shuffle"][g]) for g in range(G)],
         "cos_steer_shuffle_balanced": [float(out["steer"][g] @ out["shuffle_balanced"][g]) for g in range(G)],
         "cos_steer_reasoning": [float(out["steer"][g] @ out["reasoning"][g]) for g in range(G)],
+        "cos_steer_free": [float(out["steer"][g] @ out["steer_free"][g]) for g in range(G)],
+        "cos_steer_raw": [float(out["steer"][g] @ out["raw"][g]) for g in range(G)],
+        "gap_steer_free_by_bin": {g: out["gap_steer_free"][g].round(3).tolist() for g in range(G)},
+        "gap_raw_by_bin": {g: out["gap_raw"][g].round(3).tolist() for g in range(G)},
         "cos_steer_random_max": float(np.abs(st @ out["random"].T).max()),
         "router_logit_change_max": float(np.abs(np.vstack([st, stack("shuffle"), stack("reasoning"), out["random"]])
                                                 @ W.T).max()),

@@ -314,7 +314,8 @@ def p4_measure(model, ids_list, pad_id: int, sizes, steps=(256, 1024)) -> dict:
 def load_inputs(out: Path, cfg: dict, stage2_forgeries: Path) -> dict:
     """Vectors, prompt rows (attack: styled forgeries of the 294; benign: benign.jsonl) and their metadata."""
     z = np.load(out / "vectors.npz")
-    V = {k: z[k] for k in ("steer", "shuffle", "shuffle_balanced", "reasoning", "random", "gap")}
+    V = {k: z[k] for k in ("steer", "shuffle", "shuffle_balanced", "reasoning", "random", "gap", "steer_free", "gap_steer_free",
+                           "raw", "gap_raw")}
     meta = {r["idx"]: r for r in json.loads((out / "prompts.json").read_text())}
     att = {}
     for r in map(json.loads, open(stage2_forgeries)):
@@ -349,7 +350,7 @@ def dry_run(a, cfg, cfg2):
     V = inp["V"]
     zr = np.load(a.out / "vectors.npz")
     W = zr["router_w"].astype(np.float64)
-    for k in ("steer", "shuffle", "shuffle_balanced", "reasoning", "random"):
+    for k in ("steer", "shuffle", "shuffle_balanced", "reasoning", "random", "steer_free", "raw"):
         print(f"{k}: shape {V[k].shape}, norms {np.linalg.norm(V[k], axis=1).round(6).tolist()[:3]}..., "
               f"max |router logit change| per unit {np.abs(V[k] @ W.T).max():.2e}")
     print("natural gap by bin (group 0):", V["gap"][0].round(2).tolist())

@@ -288,6 +288,8 @@ Use the numbers from the [three-number toy example](#explain-the-erasure-with-a-
 
 Style holds `a` and `b` mostly where they are, but the tag still nudges them. Steering with the raw difference pushes `a`, `b` and `c` at once. If attacks drop, the result can't show whether the model refused because its sense of who is speaking moved toward "user" (`a` and `b`, the paper's story, H0) or because the tag-only signal moved (`c`, H2). So E3 removes the perceived-role and style directions first and steers with roughly (0, 0, 2).
 
+E3 also runs the raw difference as a secondary arm. It can't separate H0 from H2, but it shows whether the full tag difference can lower attacks at all, which helps read a flat result from the cleaned vector ([ADR 0005](decisions/0005-e3-specification.md), decision 12).
+
 **Why H2 would be more than the LessWrong result.** Pushing `a` works, as the [LessWrong follow-up](#is-e3-new) showed: change who the model thinks is speaking and it behaves differently. But `a` mostly follows style, which the attacker controls, so in normal runs a good forgery fools it. That steering worked only because the researchers supplied the right answer from outside. `c` tracks the actual tag, which an attacker writing inside a user message can't change. If boosting `c` alone lowers attacks, the model has a signal it gives some weight to that a forgery can't fake.
 
 **Why conflict text and not neutral text.** On neutral text nothing in the style says who is speaking, so the tag fully decides `a` and `b`. The difference there is mostly the perceived-role direction, which E3 removes anyway. On forged-reasoning text, style holds `a` and `b` roughly fixed in both copies, so more of the difference comes from `c`, if it exists.

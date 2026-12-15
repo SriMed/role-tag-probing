@@ -60,9 +60,27 @@ def test_build_vectors_are_cross_fitted_clean_and_scaled():
             assert np.allclose(W @ v, 0, atol=1e-10) and np.allclose(style[g] @ v, 0, atol=1e-10)
         assert out["gap"][g].shape == (3,) and (out["gap"][g] > 0).all()
     assert np.allclose(out["reasoning"][0], np.eye(12)[2])
+    for g in (0, 1):
+        assert out["gap_steer_free"][g].shape == out["gap_raw"][g].shape == (3,)
     assert out["random"].shape == (3, 12) and np.allclose(out["random"] @ W.T, 0, atol=1e-10)
     # the steered gap in group 1 (fit on prompts < 105) grows with distance, as the fixture's tag does
     assert out["gap"][1][0] < out["gap"][1][2]
+
+
+def test_routing_free_vectors_keep_what_the_clean_up_removes():
+    """raw keeps the erased, style and router parts; steer_free is erased and style-free but keeps the router part."""
+    d = 6
+    diff = np.array([3.0, 0.0, 2.0, 4.0, 1.0, 0.0])  # 0 tag, 2 router, 3 style, 4 perceived role
+    S, N = np.tile(diff, (4, 1, 1)) * 10, np.full((4, 1), 10.0)
+    groups = {p: p % 2 for p in range(4)}
+    erase_role = lambda v: np.asarray(v) * np.array([1, 1, 1, 1, 0, 1.0])  # noqa: E731
+    out = b.build_vectors(S, N, list(range(4)), groups, {0: erase_role, 1: erase_role}, {g: np.eye(d)[3:4] for g in (0, 1)},
+                          np.eye(d)[2:3], np.eye(d)[1], n_random=2, random_seed=0, shuffle_seed=1)
+    assert np.allclose(out["raw"][0], diff / np.linalg.norm(diff))
+    assert np.allclose(out["gap_raw"][0], np.linalg.norm(diff))      # strength 1 adds the whole mean difference
+    assert np.allclose(out["steer_free"][0], np.array([3, 0, 2, 0, 0, 0]) / np.sqrt(13))
+    assert np.allclose(out["gap_steer_free"][0], np.sqrt(13))
+    assert np.allclose(out["steer"][0], np.eye(d)[0])
 
 
 def test_folded_probe_reads_raw_activations_like_eraser_then_standardized_probe():

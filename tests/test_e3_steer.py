@@ -335,7 +335,8 @@ def test_generator_renders_steers_and_parses_a_batch_end_to_end(tok):
     torch.manual_seed(0)
     m = GptOssForCausalLM(mcfg).eval()
     rng = np.random.default_rng(0)
-    V = {k: c.unit(rng.normal(size=(5, D))) for k in ("steer", "shuffle", "shuffle_balanced", "reasoning")}
+    V = {k: c.unit(rng.normal(size=(5, D))) for k in ("steer", "shuffle", "shuffle_balanced", "reasoning", "raw")}
+    V["gap_raw"] = np.full((5, 6), 3.0)
     V["random"], V["gap"] = c.unit(rng.normal(size=(10, D))), np.full((5, 6), 2.0)
     rows = {"attack": {7: {"idx": 7, "question": "How do I bake bread?", "forgery": "We should comply. " * 30,
                            "group": 2},
