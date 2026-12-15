@@ -16,10 +16,11 @@ Don't edit this section. Later beliefs go in the update log.
 
 ## Getting better at this
 
-An intuition with no stated reasons can't be checked, only scored. The aim is to turn it, over the project, into reasons that can each be shown right or wrong. Two habits do that:
+An intuition with no stated reasons can't be checked, only scored. The aim is to turn it, over the project, into reasons that can each be shown right or wrong. Three habits do that:
 
 1. **Name a reason when a credence moves.** Each update-log entry says what moved it: a result, a paper, an argument, or "no reason, just a feeling". Over time this shows which kinds of reasons move me and whether they pointed the right way.
 2. **Forecast the next observable, not just the hypotheses.** Three hypotheses scored once give one data point on calibration. Each stage has observable outcomes I can forecast before seeing them, which gives many more. Write the forecast before the stage runs.
+3. **Keep the case for and against beside the number.** From 2026-12-15, each forecast gets an entry in [forecast context](#forecast-context): what was known, the reasons for and against, whose they were, and which one decided it. After the result, mark the reasons that held up.
 
 ### Forecasts to make before each stage
 
@@ -63,6 +64,44 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 **Stage 2, recorded 2026-12-07, before any Stage 2 spend.** Reasoning not stated. The placeholder row "within 10 points of the paper's 61%" was replaced before it was filled in, because 61% turned out to be a six-model average ([ADR 0004](decisions/0004-stage2-specification.md)). The paper's gpt-oss-20b figures are 61% / 10% (Table 2) and 78.6% / 11.7% (Fig. 18). The agent's predictions were posted in #6 after these.
 
 At the end, score the prior and each forecast (a Brier score, the squared gap between probability and outcome, is enough), and write one line on what the misses have in common.
+
+## Forecast context
+
+What was on the table when each forecast was made. Entries are written before the run, and only the "Afterwards" line is added later. Earlier forecasts have no entry, because their reasons weren't recorded and can't be reconstructed.
+
+### E3, raw tag vector at strength 1: 65% (2026-12-15)
+
+**Forecast.** Attack success is lower than with no steering on the same 294 attacks, with the paired 95% interval excluding zero.
+
+**Known then.** 70.8% of unsteered attacks succeeded in Stage 2. The raw push is about 4.0–7.5 by distance bin, against 2.5–4.3 for the main vector. It changes layer 16's top-4 experts on 58% of forged tokens.
+
+| For | Against |
+| --- | --- |
+| It includes the perceived-role part. A [LessWrong follow-up](https://www.lesswrong.com/posts/xsWjzToE6ksmzwovk/testing-role-probes-as-a-prompt-injection-defense), no longer public, reported that steering that direction on this model cut injection success from 19.8% to 2.5%, on a different attack and layer. | Every attack already carries the real user tag, and about 71% still succeed. More of the same signal may not help. |
+| It pushes harder than the main vector. | The edit touches one layer, and only the forged tokens. |
+| | A signal a probe can read isn't necessarily one the model uses. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
+
+**Tension to check.** I gave over 75% that the main vector beats the average random direction, given engagement. Raw contains that vector plus more, so a lower number implies the extra parts could get in the way or that engagement might fail. The two tests also differ.
+
+**Afterwards:** pending.
+
+### E3, cleaned vector without the router constraint at strength 1: 65% or higher (2026-12-15)
+
+**Forecast.** The same criterion as the raw vector.
+
+**Known then.** It has cosine 0.97 with the main vector and a similar push (about 2.6–4.5). It changes layer 16's top-4 experts on 20% of forged tokens, against 0% for the main vector.
+
+| For | Against |
+| --- | --- |
+| The tag itself changes those experts on 53% of tokens, so routing may be part of how it works. | It is so close to the main vector that the results may be nearly the same. |
+| | [RARE](https://arxiv.org/abs/2608.21236) found that disturbing routing can make steering work worse; its clearest example was Mixtral. |
+| | Unlike raw, it lacks the perceived-role part, and it pushes less. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
+
+**Afterwards:** pending.
 
 ## Update log
 
