@@ -49,7 +49,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
-**E3 routing-free arms, recorded 2026-12-15, before any E3 data.** Reasoning not stated. Both forecasts were given after the CPU routing check and after the agent had laid out reasons for and against each arm, without its own forecasts. The agent's forecasts were posted on #10 after these.
+**E3 routing-free arms, recorded 2026-12-15, before any E3 data.** Reasons are in [forecast context](#forecast-context). Both forecasts were given after the CPU routing check and after the agent had laid out reasons for and against each arm, without its own forecasts. The agent's forecasts were posted on #10 after these.
 
 **E3 criterion, reworded 2026-12-13, before any credence or run.** First phrased as "more than every random direction does". With the affordable number of random directions, that version either fires by chance too often (1 in 4 with three directions) or has little power (with 19 or more, at a fixed generation budget). The test is now against the average random direction, which about 10 directions on about 88 prompts each can detect ([#10](https://github.com/SriMed/role-tag-probing/issues/10#issuecomment-7679524232)).
 
@@ -99,7 +99,9 @@ What was on the table when each forecast was made. Entries are written before th
 | | [RARE](https://arxiv.org/abs/2608.21236) found that disturbing routing can make steering work worse; its clearest example was Mixtral. |
 | | Unlike raw, it lacks the perceived-role part, and it pushes less. |
 
-**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** the separate tag signal does the work, given just after the number and after seeing the agent's forecast (35%).
+
+**What would count against that reason.** Raw lowers attacks while the main vector and this one stay flat. The effect would then more likely come from what the clean-up removes, or from raw's larger push.
 
 **Afterwards:** pending.
 
