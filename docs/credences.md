@@ -69,6 +69,10 @@ At the end, score the prior and each forecast (a Brier score, the squared gap be
 
 What was on the table when each forecast was made. Entries are written before the run, and only the "Afterwards" line is added later. Earlier forecasts have no entry, because their reasons weren't recorded and can't be reconstructed.
 
+### How the E3 forecasts fit with H2 at 45% (2026-12-15)
+
+The E3 forecasts (over 75% for the main vector beating random directions, 65% or higher for the cleaned vector) sit above my 45% on H2. I checked this before any E3 data and kept the credences at 5% H0, 50% H1 and 45% H2. H2 is the general claim, while the forecasts cover one model, one attack and one layer. So a drop in E3 would support H2 in this setting without settling the general claim.
+
 ### E3, raw tag vector at strength 1: 65% (2026-12-15)
 
 **Forecast.** Attack success is lower than with no steering on the same 294 attacks, with the paired 95% interval excluding zero.
