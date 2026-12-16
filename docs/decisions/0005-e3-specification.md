@@ -2,7 +2,7 @@
 
 - **Status:** accepted, 2026-12-13, before any E3 code or data. Decisions 1–11 are the researcher's. The researcher's E3 forecasts are in [credences.md](../credences.md); the benign grader prompts and the budget were settled before acceptance.
 - **Amended:** 2026-12-15, before any E3 data, after advisor review. Two routing-free arms were added (decision 12), and strengths 2–8 run 3 random directions instead of 10 (decisions 5 and 10). The primary test is unchanged.
-- **Outcome:** run 2026-12-15 as specified; the engagement gate passed and no strength beat its control ([results](../results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)).
+- **Outcome:** run 2026-12-15 as specified; the engagement gate passed and no strength beat its control. The design had no behavioral positive control, so the "favors H1" reading below is provisional until [#12](https://github.com/SriMed/role-tag-probing/issues/12) runs ([results](../results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)).
 - **Issue:** #10
 - **Config:** [`configs/e3.yaml`](../../configs/e3.yaml) holds every value below. A run that changes one of them is exploratory.
 

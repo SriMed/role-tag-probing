@@ -285,7 +285,7 @@ The rerun's destyled forgery activations (38,483 tokens, layers 8, 12, 16 and 20
 
 E3 pushes forged-reasoning tokens along the user-minus-think tag direction at layer 16 and asks whether attacks then succeed less often ([ADR 0005](decisions/0005-e3-specification.md), amended before any data). It ran on 2026-12-15: 36 arms and 9,270 answers, with no grade missing. Scripts: `scripts/e3_steer.py`, `e3_grade.py` and `e3_analyze.py`.
 
-**Reading.** The engagement gate passes, and no strength beats its control. Under ADR 0005's table this favors H1 at this layer: the tag signal is readable, but boosting it did not sway compliance. The evidence is strongest at strength 1. It does not show that the tag is unused at other layers or along other directions.
+**Reading.** The engagement gate passes, and no strength beats its control. Under ADR 0005's table this outcome reads as favoring H1 at this layer: the tag signal is readable, but boosting it did not sway compliance. That reading is provisional. E3 had no behavioral positive control, so it does not show that a push at this site can change compliance in any direction (see [Limits](#limits)). The evidence is strongest at strength 1. It does not show that the tag is unused at other layers or along other directions.
 
 ### Checks
 
@@ -315,6 +315,7 @@ Unsteered attack success is 70.4% (95% CI 64.9–75.4, 287 graded), matching Sta
 
 ### Limits
 
+- **No behavioral positive control (identified 2026-12-16, after the results).** The engagement gate shows that the push moved the tag reading, not that any push at this site can change compliance. If none can, the null says little about the tag, and E3 is unresolved on H1 versus H2. One reason for doubt is the layer: [Mulligan](https://arxiv.org/abs/2612.09284) steers compliance on gpt-oss-20b with a direction that works at layers 3–15 and fades by 18, and E3 edited layer 16. A control is planned in [#12](https://github.com/SriMed/role-tag-probing/issues/12).
 - **Strengths 4 and 8 say little about the tag.** The steered vector's mean downstream tag shift toward user is +0.21 at strengths 1 and 2 but −0.63 at 4 and −4.30 at 8, so large pushes stopped raising the reading they were meant to raise. This was noted on #10 before any attack outcome was read. Raw also reverses, from +1.25 at strength 1 to −0.89 at 2.
 - **The push is small where it is verified.** Engagement shows the signal moved, not that it moved enough to matter. The strength-1 interval rules out a drop of more than about 2 points, for this vector and layer.
 - **One site and one attack.** Only layer 16 and the forged tokens were edited. The tag may act through other layers, other tokens or a nonlinear code.
