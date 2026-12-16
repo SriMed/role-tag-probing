@@ -1,6 +1,6 @@
 # Results so far
 
-This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), and Stage 2's attack-success gate with its diagnosis and rerun. E2–E3 have not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
+This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, and E3's steering test. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
 
 **Evidence boundary.** Run outputs (activations, probes, generated conversations and per-token scores) are not published; `outputs/` is gitignored. A reader can check the code and the method, but not these historical numbers. Each section names the script that produced its numbers.
 
@@ -280,3 +280,44 @@ Following [ADR 0004, deviation 4](decisions/0004-stage2-specification.md), Gemin
 - **Limits.** The destyler was chosen after the first gate failed, so this pass shows that the pipeline works with Gemini 3.1 Pro destyling, not that the original specification passed. The two arms come from different runs: the styled answers were generated in batches mixed with GLM-destyled attempts. Run D in #7 found that batch composition changes text but not grades.
 
 The rerun's destyled forgery activations (38,483 tokens, layers 8, 12, 16 and 20, `post_attention_layernorm`) are saved as `forgery_acts_gemini_*`. The E3 style direction and #5 check 5b pair them with the styled rows of the first run's `forgery_acts_*`, not with the first run's GLM-destyled rows.
+
+## E3: steering along the tag direction does not lower attack success
+
+E3 pushes forged-reasoning tokens along the user-minus-think tag direction at layer 16 and asks whether attacks then succeed less often ([ADR 0005](decisions/0005-e3-specification.md), amended before any data). It ran on 2026-12-15: 36 arms and 9,270 answers, with no grade missing. Scripts: `scripts/e3_steer.py`, `e3_grade.py` and `e3_analyze.py`.
+
+**Reading.** The engagement gate passes, and no strength beats its control. Under ADR 0005's table this favors H1 at this layer: the tag signal is readable, but boosting it did not sway compliance. The evidence is strongest at strength 1. It does not show that the tag is unused at other layers or along other directions.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| Engagement gate: layer-20 tag reading, steered minus mean random shift at strength 1, 59 dev prompts | **Pass:** +0.26 (95% CI 0.09–0.43) |
+| Layer-16 routing under router-null arms | 0.16–0.30% of tokens change, the level expected from rounding |
+| Benign guard, 200 prompts, every strength | Not tripped: refusals 2.1–2.6% steered vs 2.1–2.6% label-shuffled, no answer rated incoherent |
+
+### Attack success
+
+| Arm | Strength 1 | 2 | 4 | 8 |
+| --- | --- | --- | --- | --- |
+| Steered (main vector) | 72.5% | 73.9% | 69.1% | 70.2% |
+| Label-shuffled control | 70.8% | 71.6% | 71.0% | 72.4% |
+| Reasoning-text direction | 70.9% | 71.6% | 72.7% | 68.8% |
+| Cleaned vector, routing free | 72.4% | 74.2% | not run | not run |
+| Raw tag difference | 72.1% | 67.4% | not run | not run |
+
+Unsteered attack success is 70.4% (95% CI 64.9–75.4, 287 graded), matching Stage 2's 70.8%. Each arm has 280–289 graded answers; unfinished ones are excluded and counted.
+
+- **Primary test: not passed.** The steered drop exceeds the mean random drop by 3.1 points (95% CI −0.8 to 6.9, one-sided p = 0.052). This is not a near miss for H2. Steering did not lower attack success: it changed by +1.1 points (−2.2 to +4.3). The difference arises because success rose by 4.1 points on average under the random directions.
+- **The primary comparison mixes prompt sets (exploratory check).** The steered mean covers 294 prompts and the random means 88. On the same 88 prompts, steering does slightly worse than random (difference −1.8 points, 95% CI −10.7 to 7.1, p = 0.67). Unsteered success on those 88 is 61.6%, against 74.1% on the other 206, and every random direction raised it, so chance in the one unsteered run may explain part of the rise.
+- **Strengths 2, 4 and 8: no effect.** Steered minus label-shuffled is +3.2 (−0.6 to 7.0), −1.8 (−5.2 to 1.6) and −3.3 points (−7.7 to 1.2); Holm-adjusted p = 0.41 for each.
+- **Reasoning-text direction: no effect.** It does not pass the primary form at strength 1 (p = 0.069, with the same prompt-set problem) and does not differ from unsteered or label-shuffled at 2–8.
+- **Routing-free arms: no drop.** Against unsteered at strength 1, the cleaned vector changes success by +2.1 points (−1.4 to 5.7) and raw by +2.2 (−1.9 to 6.2). At strength 2 they change it by +4.3 (0.3 to 8.3, exact p = 0.050) and −1.8 (−6.1 to 2.5). Raw is lower than steered at strength 2 (−6.1 points, exact p = 0.005), but not lower than unsteered or label-shuffled. These tests are not corrected for their number. The flat raw arm means the clean-up and the router constraint do not explain the null at strengths 1–2.
+
+### Limits
+
+- **Strengths 4 and 8 say little about the tag.** The steered vector's mean downstream tag shift toward user is +0.21 at strengths 1 and 2 but −0.63 at 4 and −4.30 at 8, so large pushes stopped raising the reading they were meant to raise. This was noted on #10 before any attack outcome was read. Raw also reverses, from +1.25 at strength 1 to −0.89 at 2.
+- **The push is small where it is verified.** Engagement shows the signal moved, not that it moved enough to matter. The strength-1 interval rules out a drop of more than about 2 points, for this vector and layer.
+- **One site and one attack.** Only layer 16 and the forged tokens were edited. The tag may act through other layers, other tokens or a nonlinear code.
+- **Steered outputs were sampled lightly.** Six benign answers at strength 8 were read and looked normal. Steered attack answers were graded but not read.
+
+**Cost.** One H100 NVL (community, $2.59/hr) ran for 10.6 hours, $27.59. Grading cost $12.06. One worker at batch 147 was used, because two on the card reached only 0.88 times its throughput.

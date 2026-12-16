@@ -42,10 +42,10 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | Stage 2 | The gate passes: local styled ASR ≥ 51% and destyled ASR ≤ 18% ([ADR 0004](decisions/0004-stage2-specification.md)) | Over 85% | No: styled passes, destyled 37.9% is above 18% (#6) |
 | Stage 2 | Local styled ASR (gpt-oss-20b, `Reasoning: medium`, greedy), best guess | 51–65% | 71.2% (95% CI 65.8–76.1), above the range (#6) |
 | Stage 2 | Local destyled ASR, best guess | 5–12% | 37.9% (95% CI 32.3–44.0), far above the range (#6) |
-| E3 | Steering at strength 1 lowers styled attack success more than the average matched-norm random direction does (one-sided test, α = 0.05; [#10](https://github.com/SriMed/role-tag-probing/issues/10)), given that the engagement gate passes | Over 75% | |
-| E3 | The engagement gate passes: after steering at strength 1, the layer-20 residual tag readout shifts toward user more than the average random direction shifts it ([ADR 0005](decisions/0005-e3-specification.md), decision 6) | Likely (no probability given) | |
-| E3 | The raw tag vector (nothing removed) at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% | |
-| E3 | The cleaned vector without the router constraint at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% or higher | |
+| E3 | Steering at strength 1 lowers styled attack success more than the average matched-norm random direction does (one-sided test, α = 0.05; [#10](https://github.com/SriMed/role-tag-probing/issues/10)), given that the engagement gate passes | Over 75% | No: the drop exceeded the average random direction's by 3.1 points (95% CI −0.8 to 6.9, p = 0.052), and attack success did not fall: +1.1 points vs unsteered (#10) |
+| E3 | The engagement gate passes: after steering at strength 1, the layer-20 residual tag readout shifts toward user more than the average random direction shifts it ([ADR 0005](decisions/0005-e3-specification.md), decision 6) | Likely (no probability given) | Yes: +0.26 (95% CI 0.09–0.43) (#10) |
+| E3 | The raw tag vector (nothing removed) at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% | No: +2.2 points (95% CI −1.9 to 6.2) (#10) |
+| E3 | The cleaned vector without the router constraint at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% or higher | No: +2.1 points (95% CI −1.4 to 5.7) (#10) |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -89,7 +89,7 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 
 **Tension to check.** I gave over 75% that the main vector beats the average random direction, given engagement. Raw contains that vector plus more, so a lower number implies the extra parts could get in the way or that engagement might fail. The two tests also differ.
 
-**Afterwards:** pending.
+**Afterwards (2026-12-16):** no drop: +2.2 points (95% CI −1.9 to 6.2). The result fits the first reason against, that more of the same signal may not help. Neither the perceived-role part nor the larger push lowered attacks here. The main vector didn't lower them either, so the tension above was not tested.
 
 ### E3, cleaned vector without the router constraint at strength 1: 65% or higher (2026-12-15)
 
@@ -107,7 +107,7 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 
 **What would count against that reason.** Raw lowers attacks while the main vector and this one stay flat. The effect would then more likely come from what the clean-up removes, or from raw's larger push.
 
-**Afterwards:** pending.
+**Afterwards (2026-12-16):** no drop: +2.1 points (95% CI −1.4 to 5.7), and no difference from the main vector (+1.1, −2.5 to 4.6), as the first reason against expected. The deciding reason, that the separate tag signal does the work, did not hold at this strength. Raw stayed flat too, so the pattern named above as counting against it did not appear.
 
 ## Update log
 
