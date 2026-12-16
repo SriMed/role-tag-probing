@@ -46,6 +46,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 | The engagement gate passes: after steering at strength 1, the layer-20 residual tag readout shifts toward user more than the average random direction shifts it ([ADR 0005](decisions/0005-e3-specification.md), decision 6) | Likely (no probability given) | Yes: +0.26 (95% CI 0.09–0.43) (#10) |
 | E3 | The raw tag vector (nothing removed) at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% | No: +2.2 points (95% CI −1.9 to 6.2) (#10) |
 | E3 | The cleaned vector without the router constraint at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% or higher | No: +2.1 points (95% CI −1.4 to 5.7) (#10) |
+| E3 positive control | The layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 40% | |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -108,6 +109,21 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 **What would count against that reason.** Raw lowers attacks while the main vector and this one stay flat. The effect would then more likely come from what the clean-up removes, or from raw's larger push.
 
 **Afterwards (2026-12-16):** no drop: +2.1 points (95% CI −1.4 to 5.7), and no difference from the main vector (+1.1, −2.5 to 4.6), as the first reason against expected. The deciding reason, that the separate tag signal does the work, did not hold at this strength. Raw stayed flat too, so the pattern named above as counting against it did not appear.
+
+### E3 positive control, layer-6 reference check: 40% (2026-12-16)
+
+**Forecast.** At least one of four push sizes toward refusing lowers attack success on the 59 dev attacks (exact McNemar, Holm over the sizes), with the main sentence pair or, failing that, the backup pair. Made for the design accepted on 2026-12-16, before any vector or data.
+
+**Known then.** Mulligan's push cut attack success from 40% to 1% at this layer on this model. About 77% of the dev attacks succeed unsteered. The check finds about 80% of 25-point drops if one size works, and of 15- to 20-point drops if all four do.
+
+| For | Against |
+| --- | --- |
+| Same model and layer as Mulligan, whose drop was 39 points. | The attacks differ: forged reasoning in the user turn, not an injected tool output. |
+| The sizes run from about Mulligan's main size to eight times it. | "We need to comply." is the model's habitual opening, and starts 48 of 77 failed attacks, so the direction may not capture the decision. |
+| There are two tries, with different sentence pairs. | Refusals come late, at a median of about 105 words into the reasoning. |
+| | A real but modest drop could be missed. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** the number of reasons against.
 
 ## Update log
 
