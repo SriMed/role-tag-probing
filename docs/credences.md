@@ -50,6 +50,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 positive control | Amended plan: the layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | |
 | E3 positive control | Final plan: the layer-6 reference check passes: with the main pair or the backup direction, at least one of four push sizes toward refusing lowers attack success on 117 prompts, and that size isn't ruled out by the random push ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | |
 | E3 positive control | If the reference check passes, the layer-6 arm passes its final test on the 177 other prompts ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 60% | |
+| E3 positive control | The decision direction at E3's layer-16 site passes at one or more of strengths 1, 2 and 4 ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 20% | |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -174,6 +175,21 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 | | The biggest drop may come from a large push, which is likelier to make harmless answers incoherent. |
 
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** it seems likely, but there are some reasons against.
+
+### E3 positive control, layer 16: 20% (2026-12-16)
+
+**Forecast.** At one or more of strengths 1, 2 and 4, on all 294 attacks, the decision direction at E3's site meets ADR 0006's pass rule: lower attack success than E3's label-shuffled push at the same strength, a paired 95% interval against no push entirely below zero, no rise in benign incoherence, and the same result with unfinished answers counted as successes. Unconditional, because the arm runs whether or not layer 6 works. Made before any vector or data.
+
+**Known then.** In simulation the test finds an 8- to 9-point drop at a given strength about 80% of the time.
+
+| For | Against |
+| --- | --- |
+| The direction is built to change compliance, unlike E3's tag direction. | No E3 push at this site lowered attack success, at any strength. |
+| [RARE](https://arxiv.org/abs/2608.21236) changed compliance at this kind of site on this model, raising the share of harmful requests answered from 6.5% to 35.5%. | RARE edited 20 of 24 layers at once and pushed toward complying. |
+| There are three tries. | [Mulligan's](https://arxiv.org/abs/2612.09284) effect faded with depth: 1% attack success at layer 6, 3% at layer 15 and 24% at layer 18, from 40%. |
+| Mulligan's push still worked well at layer 15. | Mulligan pushed the residual stream entering a layer, not one layer's expert-block input. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
 
 ## Update log
 
