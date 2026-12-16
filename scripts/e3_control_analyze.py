@@ -26,6 +26,7 @@ from scipy.stats import rankdata
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
+import e3_control_core as cc  # noqa: E402
 import e3_core as c  # noqa: E402
 from e3_analyze import SUCCESS  # noqa: E402
 
@@ -62,8 +63,8 @@ def _holm_drops(T, arms, controls, alpha) -> list[dict]:
 
 def choose_pair(rows: list[dict], success: pd.Series, meta: pd.DataFrame, cfg: dict) -> dict:
     """Decision 1: rank the candidate pairs by the AUC of their unsteered log-odds for E3's saved outcomes, on graded
-    prompts outside the dev fold. `rows` as in log_odds.jsonl; `success` by prompt, NaN where ungraded."""
-    y = success.reindex(meta.loc[meta["fold"] != "dev", "idx"]).dropna()
+    prompts outside the reference folds. `rows` as in log_odds.jsonl; `success` by prompt, NaN where ungraded."""
+    y = success.reindex(meta.loc[~cc.is_reference(meta["fold"], cfg), "idx"]).dropna()
     logp = {r["idx"]: r["logp"] for r in rows if r["arm"] == "unsteered"}
     missing = [i for i in y.index if i not in logp]
     if missing:
@@ -79,15 +80,20 @@ def choose_pair(rows: list[dict], success: pd.Series, meta: pd.DataFrame, cfg: d
 
 
 def reference_check(grades: pd.DataFrame, cfg: dict, pair: str) -> dict:
-    """Decision 3: which sizes lower attack success on the dev prompts, and the smallest of them."""
+    """Decision 3: which sizes lower attack success on the reference prompts, and the smallest of them. The
+    largest can't pass if a random push of that size also lowers it."""
     r = cfg["reference_check"]
     arms = [f"ref_{pair}_{s}" for s in r["sizes"]]
     T = outcomes(grades, "excluded")
     res = _holm_drops(T, arms, ["ref_unsteered"] * len(arms), r["rule"]["alpha"])
+    top = max(r["sizes"])
+    rand = c.mcnemar(T[f"ref_random_{top}"], T["ref_unsteered"])
+    rand["lower"] = bool(rand["p_two_sided"] < r["rule"]["alpha"] and rand["diff"] < 0)
+    res[r["sizes"].index(top)]["lower"] &= not rand["lower"]
     sizes = {str(s): {**m, "asr": float(T[a].mean()), "unsteered_asr": float(T["ref_unsteered"].mean()),
                       "pass": m["lower"]} for s, a, m in zip(r["sizes"], arms, res)}
     ok = [s for s, m in zip(r["sizes"], res) if m["lower"]]
-    return {"pair": pair, "sizes": sizes, "frozen_size": min(ok) if ok else None}
+    return {"pair": pair, "sizes": sizes, "random": rand, "frozen_size": min(ok) if ok else None}
 
 
 def saved_control_checks(new: pd.DataFrame, saved: pd.DataFrame, regraded: list[dict], cfg: dict) -> dict:
@@ -189,7 +195,7 @@ def analyze(new: pd.DataFrame, saved: pd.DataFrame, destyled: pd.Series, meta: p
                                   "pass": all(tests[a][m]["pass"] for m in MODES) and not g["flag"],
                                   "rules_out_10_point_drop":
                                       tests[a]["excluded"]["vs_unsteered"]["ci_lo"] > -A["informative_null"]}
-    keep = meta.loc[meta["fold"] != "dev", "idx"]
+    keep = meta.loc[~cc.is_reference(meta["fold"], cfg), "idx"]
     t6 = _pass_tests({m: x.loc[keep] for m, x in tables.items()}, ["layer6"], ["layer6_random"],
                      A["layer6_pass"]["lower_than"]["alpha"])["layer6"]
     g = _guard(new, "layer6", saved, "unsteered")
@@ -282,8 +288,8 @@ def main():
         return
     new = load_grades(a.out / "grades")
     if a.command == "freeze":
-        arms = ["ref_unsteered"] + [f"ref_{a.pair}_{s}" for s in cfg["reference_check"]["sizes"]]
-        require_arms(new, arms, int((meta["fold"] == "dev").sum()))
+        arms = ["ref_unsteered", f"ref_random_{max(cfg['reference_check']['sizes'])}"] + [f"ref_{a.pair}_{s}" for s in cfg["reference_check"]["sizes"]]
+        require_arms(new, arms, int(cc.is_reference(meta["fold"], cfg).sum()))
         r = reference_check(new, cfg, a.pair)
         (a.out / f"reference_{a.pair}.json").write_text(json.dumps(r, indent=1))
         for s, m in r["sizes"].items():

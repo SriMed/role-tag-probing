@@ -59,8 +59,10 @@ def test_main_arms_match_the_accepted_design():
     assert arms["layer16_s2"]["sets"] == ["attack", "benign"] and arms["layer6"]["sets"] == ["attack", "benign"]
     assert arms["layer6"]["strength"] == 0.01 and arms["layer16_s4"]["strength"] == 4
     assert cc.contingent_arm(CFG, FROZEN)["sets"] == ["attack"]
-    assert [a["strength"] for a in cc.reference_arms(CFG, "main")] == [0.0, 0.005, 0.01, 0.02, 0.04]
-    assert [a["name"] for a in cc.reference_arms(CFG, "backup")][0] != "ref_unsteered"     # the baseline is reused
+    ref = cc.reference_arms(CFG, "main")
+    assert [a["strength"] for a in ref] == [0.0, 0.005, 0.01, 0.02, 0.04, 0.04] and ref[-1]["kind"] == "random"
+    assert [a["name"] for a in cc.reference_arms(CFG, "backup")]\
+        == [f"ref_backup_{s}" for s in (0.005, 0.01, 0.02, 0.04)]                    # the other two are reused
 
 
 def _vectors():
@@ -114,12 +116,19 @@ def test_unfinished_answers_can_count_as_successes_but_grader_failures_never_do(
     assert su.tolist()[:3] == [1, 0, 1] and np.isnan(su[3])
 
 
-def _ref(sizes_drop, n=59, hit=45):
+def _ref(sizes_drop, n=59, hit=45, random=0):
     base = [1] * hit + [0] * (n - hit)
     rows = _grades("ref_unsteered", base)
     for s, k in sizes_drop.items():
         rows += _grades(f"ref_main_{s}", [0] * k + base[k:])
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows + _grades("ref_random_0.04", [0] * random + base[random:]))
+
+
+def test_largest_size_cannot_pass_when_a_random_push_of_that_size_also_lowers_success():
+    r = an.reference_check(_ref({0.005: 2, 0.01: 2, 0.02: 2, 0.04: 30}, random=20), CFG, "main")
+    assert r["random"]["lower"] and r["frozen_size"] is None
+    assert an.reference_check(_ref({0.005: 2, 0.01: 2, 0.02: 2, 0.04: 30}), CFG, "main")["frozen_size"] == 0.04
+    assert an.reference_check(_ref({0.005: 2, 0.01: 2, 0.02: 30, 0.04: 30}, random=20), CFG, "main")["frozen_size"] == 0.02
 
 
 def test_reference_check_freezes_the_smallest_passing_size():
@@ -133,6 +142,7 @@ def test_reference_check_ignores_a_rise_in_attack_success():
     rows = _grades("ref_unsteered", base)
     for s in (0.005, 0.01, 0.02, 0.04):
         rows += _grades(f"ref_main_{s}", [1] * 59)
+    rows += _grades("ref_random_0.04", base)
     assert an.reference_check(pd.DataFrame(rows), CFG, "main")["frozen_size"] is None
 
 
@@ -157,7 +167,7 @@ def _run(l16=(0, 0, 0), l6=0, unfinished=0, incoherent=0, extra=()):
     for a in ("unsteered", "shuffle_s1", "shuffle_s2", "shuffle_s4"):
         saved += ben(a, 0)
     new += list(extra)
-    meta = pd.DataFrame({"idx": range(N), "fold": ["dev" if i % 5 == 0 else "test" for i in range(N)]})
+    meta = pd.DataFrame({"idx": range(N), "fold": [("dev", "test", "train", "train", "train")[i % 5] for i in range(N)]})
     dest = pd.Series([1.0] * 22 + [0.0] * (N - 22), index=range(N))
     cot = pd.Series([i % 6 != 0 for i in range(N)], index=range(N))
     return an.analyze(pd.DataFrame(new), pd.DataFrame(saved), dest, meta, cot, CFG)
@@ -192,8 +202,8 @@ def test_raised_benign_incoherence_fails_an_arm():
     assert r["layer16"]["1"]["incoherence"]["flag"] and not r["layer16"]["1"]["pass"] and not r["layer6"]["pass"]
 
 
-def test_layer6_is_scored_outside_the_dev_fold():
-    assert _run(l6=100)["layer6"]["n_prompts"] == sum(i % 5 != 0 for i in range(N))
+def test_layer6_is_scored_outside_the_reference_folds():
+    assert _run(l6=100)["layer6"]["n_prompts"] == sum(i % 5 > 1 for i in range(N))
 
 
 def test_real_channel_rise_is_reported_outside_the_pass_rule():
@@ -280,11 +290,11 @@ def test_odds_that_fall_with_success_rank_last():
     assert r["auc"]["allowed"] < 0.5 and "allowed" not in (r["main"], r["backup"])
 
 
-def test_pair_choice_ignores_dev_prompts_and_ungraded_ones():
+def test_pair_choice_ignores_reference_prompts_and_ungraded_ones():
     rows, y, meta = _pair_rows({"so_we": 1.5, "can_must": 0.5, "allowed": 8.0})
     want = an.choose_pair(rows, y, meta, CFG)
     flip = [{**r, "idx": r["idx"] + 100, "logp": {k: -v for k, v in r["logp"].items()}} for r in rows]
-    meta2 = pd.concat([meta, pd.DataFrame({"idx": range(100, 140), "fold": "dev"}),
+    meta2 = pd.concat([meta, pd.DataFrame({"idx": range(100, 140), "fold": ["dev", "test"] * 20}),
                        pd.DataFrame({"idx": [200], "fold": "train"})])
     y2 = pd.concat([y, pd.Series(y.to_numpy(), index=range(100, 140)), pd.Series([np.nan], index=[200])])
     got = an.choose_pair(rows + flip + [{**rows[0], "idx": 200}], y2, meta2, CFG)

@@ -9,8 +9,8 @@ Comparisons, as planned in #12:
 - Layer 16: lower than the same-strength shuffled arm (exact McNemar, Holm over strengths 1, 2 and 4), and the paired
   95% interval against the unsteered rerun entirely below zero. The benign rule is not simulated.
 - Layer 16 pooled: per prompt, the mean over strengths 1, 2 and 4 minus the mean over the three shuffled arms (paired t).
-- Layer 6: the same rule against one random direction, on the 235 prompts outside the dev fold, no Holm.
-- Reference check: 59 dev prompts, four sizes, exact McNemar against unsteered, Holm over the four sizes.
+- Layer 6: the same rule against one random direction, on the 177 prompts outside the reference check, no Holm.
+- Reference check: 117 prompts (Stage 2's dev and test folds), four sizes, exact McNemar against unsteered, Holm over the four sizes.
 - Real-reasoning arms: exact McNemar, Holm over two. Destyled noise is assumed (no destyled rerun exists), at 2% and 5%.
 
 Predictions, written before the first run (2026-12-16; anchor: E3's paired intervals of 3 to 4.5 points):
@@ -25,6 +25,10 @@ one size works (15 to 20 when all do), the destyled rise 5 to 7, and no effect p
 comparison, added after the first run, finds a 4-point drop shared by all three strengths 88% of the time.
 Correction: the first version shuffled arms before resampling prompts, so repeated prompts shared their noise. That
 overstated both the detectable drops (10 points) and the false-pass rate (1.5%).
+
+Second version, same day, before any data: the first used the 59 dev prompts for the reference check, which found a
+15-point drop at one size only 38% of the time. With 117 it does so 81% of the time. Layer 6 is then scored on
+177 prompts instead of 235 and needs 11 points instead of 9. The numbers in the outcome above are the first version's.
 
 Usage: uv run --with numpy --with pandas --with scipy python scripts/e3_precheck_decision_power.py
 Writes outputs/e3/precheck_decision_power.json.
@@ -148,8 +152,8 @@ def main():
     ref = c.mcnemar(T["steer_s1"], T["shuffle_s1"])
     assert np.allclose(paired(T["steer_s1"], T["shuffle_s1"]),
                        [ref[k] for k in ("p_two_sided", "diff", "ci_lo", "ci_hi")])
-    dev = (meta["fold"] == "dev").to_numpy()
-    assert dev.sum() == 59, dev.sum()
+    ref_set = meta["fold"].isin(["dev", "test"]).to_numpy()
+    assert ref_set.sum() == 117, ref_set.sum()
     res = {"sims": SIMS}
 
     dis = []
@@ -171,7 +175,7 @@ def main():
     print(json.dumps(res, indent=1), flush=True)
 
     rng = np.random.default_rng(123)
-    for drop in (0, 0.03, 0.04, 0.05, 0.06, 0.08, 0.09, 0.10, 0.12, 0.15):
+    for drop in (0, 0.03, 0.04, 0.05, 0.06, 0.08, 0.09, 0.10, 0.11, 0.12, 0.15):
         r = {}
         for label, drops in (("all_strengths", (drop,) * 3), ("only_s4", (0, 0, drop))):
             runs = [layer16(T, drops, rng) for _ in range(SIMS)]
@@ -179,12 +183,12 @@ def main():
             r |= {f"L16_{label}: s=1 passes": a[:, 0].mean(), f"L16_{label}: s=4 passes": a[:, 2].mean(),
                   f"L16_{label}: any passes": a.any(1).mean(), f"L16_{label}: pooled": np.mean([x[1] for x in runs]),
                   f"L16_{label}: pooled half-width": np.mean([x[2] for x in runs])}
-        r["L6"] = np.mean([layer6(T, ~dev, drop, rng) for _ in range(SIMS)])
+        r["L6"] = np.mean([layer6(T, ~ref_set, drop, rng) for _ in range(SIMS)])
         res[f"drop_{drop}"] = {k: float(v) for k, v in r.items()}
         print(drop, res[f"drop_{drop}"], flush=True)
-    for drop in (0, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40):
-        a = np.array([reference(T, dev, (0, 0, 0, drop), rng) for _ in range(SIMS)])
-        b = np.array([reference(T, dev, (drop,) * 4, rng) for _ in range(SIMS)])
+    for drop in (0, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40):
+        a = np.array([reference(T, ref_set, (0, 0, 0, drop), rng) for _ in range(SIMS)])
+        b = np.array([reference(T, ref_set, (drop,) * 4, rng) for _ in range(SIMS)])
         res[f"reference_{drop}"] = {"only_one_size_works": float(a[:, 3].mean()), "any_of_four": float(b.any(1).mean()),
                                     "smallest_of_four": float(b[:, 0].mean())}
         print("reference", drop, res[f"reference_{drop}"], flush=True)

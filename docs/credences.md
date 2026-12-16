@@ -130,7 +130,7 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 
 ### E3 positive control, layer-6 reference check, amended plan: 45% (2026-12-16)
 
-**Forecast.** The same event as above, for the plan as amended in commit `812caca`: the two best of four sentence pairs, ranked by how well they predict E3's saved outcomes. Made before any vector or data.
+**Forecast.** The same event as above, for the plan as amended in commit `812caca`: the two best of four sentence pairs, ranked by how well they predict E3's saved outcomes, with the check on 59 prompts. The check was enlarged to 117 prompts later that day. Made before any vector or data.
 
 **Known then.** As above. The pairs had not been scored on the model.
 

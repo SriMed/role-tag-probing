@@ -8,7 +8,7 @@ Phases, in order. Each writes to --out and resumes where it stopped:
               the config's commit), then each attack's sentence gradient at the three sites
   vectors     CPU: cross-fit directions, push lengths and the direction report
   example     GPU: decision 2's gate, Mulligan's example on the quantized model. Stop and fix the code if it fails
-  reference   GPU: decision 3's dev-prompt arms for --pair. Grade, then `e3_control_analyze.py freeze`
+  reference   GPU: decision 3's arms for --pair. Grade, then `e3_control_analyze.py freeze`
   log-odds    GPU: decision 2, prefill only
   generate    GPU: the main arms, or --stage contingent / rerun-shuffle / real-channel (the last needs no frozen size)
   regrade-sample, saved-controls   CPU: lay out saved answers for regrading (decision 5)
@@ -439,10 +439,10 @@ def generate(a, ctx, model, tok, arms, parts):
     s.run_arms(arms, parts, gdir, make_generator(model, tok, ctx, ctx["inp"]["rows"]))
 
 
-def reference_parts(inp: dict) -> dict:
-    """The dev-fold attacks as one batch, longest first as in E3's partition."""
-    dev = [p for p, m in inp["meta"].items() if m["fold"] == "dev"]
-    return {"attack": [{"id": 0, "block": "dev", "prompts": sorted(dev, key=lambda p: (-inp["meta"][p]["stage2_len"], p))}]}
+def reference_parts(inp: dict, cfg: dict) -> dict:
+    """The reference folds' attacks as one batch, longest first as in E3's partition."""
+    ps = [p for p, m in inp["meta"].items() if cc.is_reference(m["fold"], cfg)]
+    return {"attack": [{"id": 0, "block": "ref", "prompts": sorted(ps, key=lambda p: (-inp["meta"][p]["stage2_len"], p))}]}
 
 
 def stage_arms(stage: str, cfg: dict, frozen: dict) -> list[dict]:
@@ -539,7 +539,7 @@ def dry_run(a, ctx):
 
     arms = [*cc.main_arms(cfg, frozen), cc.contingent_arm(cfg, frozen), *cc.rerun_shuffle_arms(cfg)]
     ref = [*cc.reference_arms(cfg, "main"), *cc.reference_arms(cfg, "backup")]
-    for group, pt in ((arms, parts), (ref, reference_parts(inp))):
+    for group, pt in ((arms, parts), (ref, reference_parts(inp, cfg))):
         for arm in group:
             n = 0
             for b in s.batches_for(arm, pt):
@@ -659,7 +659,7 @@ def main():
     if a.phase != "reference" and not real and ctx["frozen"] is None:
         raise SystemExit("freeze the layer-6 size first (e3_control_analyze.py freeze)")
     if a.phase == "reference":
-        return generate(a, ctx, *get_model(a, ctx), cc.reference_arms(cfg, a.pair), reference_parts(inp))
+        return generate(a, ctx, *get_model(a, ctx), cc.reference_arms(cfg, a.pair), reference_parts(inp, cfg))
     if a.phase == "log-odds":
         return log_odds(a, ctx, *get_model(a, ctx))
     parts = s.partitions(inp, cfg["batch_size"])

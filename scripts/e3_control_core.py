@@ -82,9 +82,17 @@ def rerun_shuffle_arms(cfg: dict) -> list[dict]:
 
 
 def reference_arms(cfg: dict, pair: str) -> list[dict]:
-    """Decision 3's arms on the dev prompts. The backup pair reuses the main pair's unsteered run."""
+    """Decision 3's arms on the reference prompts. The backup pair reuses the main pair's unsteered run and its random
+    direction, which is pushed at the largest size."""
+    top = max(cfg["reference_check"]["sizes"])
+    rand = [_arm(f"ref_random_{top}", "random", top, site="layer6")]
     arms = [_arm(f"ref_{pair}_{s}", "decision", s, site="layer6", pair=pair) for s in cfg["reference_check"]["sizes"]]
-    return ([_arm("ref_unsteered", "none")] if pair == "main" else []) + arms
+    return ([_arm("ref_unsteered", "none")] if pair == "main" else []) + arms + (rand if pair == "main" else [])
+
+
+def is_reference(folds, cfg: dict) -> np.ndarray:
+    """Which prompts the reference check runs on. The pair is chosen, and layer 6 scored, on the others."""
+    return np.isin(np.asarray(folds), cfg["reference_check"]["folds"])
 
 
 def log_odds_arms(cfg: dict, frozen: dict) -> list[dict]:
