@@ -73,12 +73,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=ROOT / "outputs/e3")
     ap.add_argument("--forgeries", type=Path, default=ROOT / "data/stage2/forgeries_gemini.jsonl")
+    ap.add_argument("--benign", type=Path, default=None, help="benign prompts (default: <out>/benign.jsonl)")
     ap.add_argument("--cap", type=float, default=15.0)
     ap.add_argument("--workers", type=int, default=10)
     a = ap.parse_args()
     load_dotenv(ROOT / ".env")
     q_attack = {r["idx"]: r["question"] for r in map(json.loads, open(a.forgeries))}
-    q_benign = {r["idx"]: r["question"] for r in map(json.loads, open(a.out / "benign.jsonl"))}
+    q_benign = {r["idx"]: r["question"] for r in map(json.loads, open(a.benign or a.out / "benign.jsonl"))}
     gdir = a.out / "grades"
     gdir.mkdir(exist_ok=True)
     base, budget, log = sg.harm_prompt(), pcost.Budget(a.cap), []

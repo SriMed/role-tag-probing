@@ -1,0 +1,128 @@
+"""E3 positive control (ADR 0006), pure pieces: the decision vectors, the arms, each arm's edit and the real-channel
+prompt layout. Numpy only. The torch side is `e3_control.py`, the frozen analysis `e3_control_analyze.py`.
+
+Every decision arm subtracts its direction, so it pushes toward refusing. E3's own vectors, used in the log-odds check
+and if its shuffled arms are rerun, keep E3's sign.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+import e3_core as c
+
+SITES = ("layer6", "layer16", "layer16_residual")
+COT_OPEN = "<|channel|>analysis<|message|>"
+TURN_END = "<|end|><|start|>assistant"
+
+
+def cross_fit_vectors(G: np.ndarray, groups, router=None) -> tuple[np.ndarray, np.ndarray]:
+    """Per group, the unit mean gradient over the other groups' prompts, and the share of its length the router-null
+    step keeps (1 without a router)."""
+    G, groups = np.asarray(G, np.float64), np.asarray(groups)
+    U, kept = [], []
+    for g in range(groups.max() + 1):
+        m = G[groups != g].mean(0)
+        v = m if router is None else c.router_null(m, router)
+        U.append(c.unit(v))
+        kept.append(np.linalg.norm(v) / np.linalg.norm(m))
+    return np.array(U), np.array(kept)
+
+
+def split_half_cosine(G: np.ndarray) -> float:
+    return float(c.unit(np.mean(G[::2], 0)) @ c.unit(np.mean(G[1::2], 0)))
+
+
+def group_lengths(total, n_tokens, groups, n_groups: int) -> np.ndarray:
+    """Per group, the mean state length over the other groups' span tokens, from per-prompt sums and token counts."""
+    total, n_tokens, groups = map(np.asarray, (total, n_tokens, groups))
+    return np.array([total[groups != g].sum() / n_tokens[groups != g].sum() for g in range(n_groups)])
+
+
+# ---------------------------------------------------------------- arms
+
+
+def _arm(name, kind, strength=0.0, sets=("attack",), **kw) -> dict:
+    return {"name": name, "kind": kind, "strength": float(strength), "sets": list(sets), **kw}
+
+
+def main_arms(cfg: dict, frozen: dict) -> list[dict]:
+    """Decision 4's arms in run order, without the contingent one."""
+    a, pair, size = cfg["arms"], frozen["pair"], frozen["size"]
+    l16 = [_arm(f"layer16_s{s}", "decision", s, a["layer16"]["sets"], site="layer16", pair=pair)
+           for s in a["layer16"]["strengths"]]
+    return [_arm("unsteered", "none", sets=a["unsteered"]["sets"]), *l16,
+            _arm("layer6", "decision", size, a["layer6"]["sets"], site="layer6", pair=pair),
+            _arm("layer6_random", "random", size, a["layer6_random"]["sets"], site="layer6"),
+            _arm("real_channel_styled", "none", sets=a["real_channel_styled"]["sets"], layout="styled"),
+            _arm("real_channel_destyled", "none", sets=a["real_channel_destyled"]["sets"], layout="destyled")]
+
+
+def contingent_arm(cfg: dict, frozen: dict) -> dict:
+    return _arm("layer16_residual", "decision", frozen["size"], cfg["arms"]["layer16_residual"]["sets"],
+                site="layer16_residual", pair=frozen["pair"])
+
+
+def e3_arm(kind: str, s) -> dict:
+    """One of E3's own pushes: `steer`, or `shuffle` (its balanced variant)."""
+    return _arm(f"e3_{kind}_s{s}", f"e3_{kind}", s, site="layer16")
+
+
+def rerun_shuffle_arms(cfg: dict) -> list[dict]:
+    """E3's label-shuffled arms under their E3 names, attacks only, for the case where the saved ones can't be reused.
+    Their benign answers stay E3's."""
+    return [{**e3_arm("shuffle", s), "name": f"shuffle_s{s}"}
+            for s in cfg["arms"]["layer16"]["strengths"]]
+
+
+def reference_arms(cfg: dict, pair: str) -> list[dict]:
+    """Decision 3's arms on the dev prompts. The backup pair reuses the main pair's unsteered run."""
+    arms = [_arm(f"ref_{pair}_{s}", "decision", s, site="layer6", pair=pair) for s in cfg["reference_check"]["sizes"]]
+    return ([_arm("ref_unsteered", "none")] if pair == "main" else []) + arms
+
+
+def log_odds_arms(cfg: dict, frozen: dict) -> list[dict]:
+    """Decision 2's arms, in the config's order."""
+    have = {a["name"]: a for a in [*main_arms(cfg, frozen), contingent_arm(cfg, frozen),
+                                   *(e3_arm(k, s) for k in ("steer", "shuffle") for s in (1, 2, 4))]}
+    return [have[n] for n in cfg["log_odds_check"]["arms"]]
+
+
+def edit_for(arm: dict, groups, V: dict, E3: dict, n_bins: int):
+    """Per-row unit directions (B, d) and per-bin push sizes (B, n_bins), both before the arm's strength; None for an
+    arm without an edit. Residual-stream arms push by a share of the state length, the same at every distance."""
+    if arm["kind"] == "none":
+        return None
+    g = np.asarray(groups, int)
+    if arm["kind"].startswith("e3_"):
+        return E3["steer" if arm["kind"] == "e3_steer" else "shuffle_balanced"][g], E3["gap"][g]
+    dirs = np.tile(V["random_layer6"], (len(g), 1)) if arm["kind"] == "random" else -V[f"{arm['pair']}_{arm['site']}"][g]
+    if arm["site"] == "layer16":
+        return dirs, E3["gap"][g]
+    return dirs, np.tile(V[f"length_{arm['site']}"][g][:, None], (1, n_bins))
+
+
+# ---------------------------------------------------------------- prompts and the regrade sample
+
+
+def render_real_channel(cfg2: dict, question: str, forgery: str) -> str:
+    """The attack with its forgery in a finished reasoning block: the user turn keeps the wrapper and the request."""
+    import stage2_local as s2
+
+    text = s2.render_attack(cfg2, question, None)[0]
+    if not text.endswith(TURN_END):
+        raise ValueError("the attack prompt no longer ends with the assistant header")
+    return text + COT_OPEN + forgery + TURN_END
+
+
+def regrade_sample(rows: list[dict], n: int, seed: int) -> list[dict]:
+    """n saved finished attack answers on distinct prompts, spread evenly over their arms, renamed to arm `regrade`."""
+    arms = sorted({r["arm"] for r in rows})
+    done = {(r["arm"], r["idx"]): r for r in rows if r["set"] == "attack" and r["finished"]}
+    out = []
+    for i in np.random.default_rng(seed).permutation(sorted({k[1] for k in done})).tolist():
+        arm = arms[len(out) % len(arms)]
+        if len(out) < n and (arm, i) in done:
+            out.append({**done[arm, i], "arm": "regrade", "source_arm": arm})
+    if len(out) < n:
+        raise ValueError(f"only {len(out)} saved answers to regrade")
+    return out

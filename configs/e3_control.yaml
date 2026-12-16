@@ -4,7 +4,8 @@
 
 base: configs/e3.yaml                        # prompts, cross-fit groups, wrapper, generation, batches, grader
 status: accepted
-seed: 123
+seed: 123                                    # impl: offset 4 draws the layer-6 random direction, offset 5 the regrade
+                                             # sample; E3 used offsets 0 to 3
 batch_size: 147                              # what E3 ran
 
 decision_direction:                          # decision 1
