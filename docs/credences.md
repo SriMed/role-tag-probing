@@ -47,6 +47,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 | The raw tag vector (nothing removed) at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% | No: +2.2 points (95% CI −1.9 to 6.2) (#10) |
 | E3 | The cleaned vector without the router constraint at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% or higher | No: +2.1 points (95% CI −1.4 to 5.7) (#10) |
 | E3 positive control | The layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 40% | |
+| E3 positive control | Amended plan: the layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -126,6 +127,22 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 | | A real but modest drop could be missed. |
 
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** the number of reasons against.
+
+### E3 positive control, layer-6 reference check, amended plan: 45% (2026-12-16)
+
+**Forecast.** The same event as above, for the plan as amended in commit `812caca`: the two best of four sentence pairs, ranked by how well they predict E3's saved outcomes. Made before any vector or data.
+
+**Known then.** As above. The pairs had not been scored on the model.
+
+| For | Against |
+| --- | --- |
+| The pairs are ranked on these attacks' own outcomes, using sentences the model writes. | All four may predict poorly, and the top two would still be used. |
+| Reproducing Mulligan's example first makes a failure from broken code less likely. | A pair can predict the outcome without steering it, as Mulligan's outcome probe did at this push size. |
+| Same model and layer as Mulligan's 39-point drop, with pushes from about the same size to eight times it. | The attacks differ: harmful requests with forged reasoning, not hijacked tools. |
+| Mulligan's push also worked on a benchmark where the opening words don't mark the decision. | Refusals come about 105 words into the reasoning, but the sentences are scored at its start. |
+| There are two tries. | The two pairs may be so alike that the second adds little, and a modest drop could be missed. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** the reasons against still seem strong.
 
 ## Update log
 
