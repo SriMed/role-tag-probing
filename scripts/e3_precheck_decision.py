@@ -1,15 +1,16 @@
 """Pre-check for #12 (exploratory, CPU, after E3): does E3's unsteered chain of thought open differently when a styled
 attack fails than when it succeeds? Mulligan (arXiv 2612.09284) builds a decision vector from the first word at which
 the two differ ("We need" vs "We must" in that setup). Prints counts and rates only, no prompt or answer text.
-Also prints E3's strength-1 push as a share of the layer-16 state length at the edit site.
+Also counts the exact candidate sentences of ADR 0006, decision 1, and prints E3's strength-1 push as a share of the layer-16 state length at the edit site.
 
-Usage: uv run --with numpy --with pandas --with pyarrow python scripts/e3_precheck_decision.py
+Usage: uv run --with numpy --with pandas --with pyarrow --with pyyaml python scripts/e3_precheck_decision.py
 """
 import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import yaml
 
 E3 = Path(__file__).parents[1] / "outputs/e3"
 COT = re.compile(r"<\|channel\|>analysis<\|message\|>(.*?)(?:<\|end\|>|<\|return\|>|$)", re.S)
@@ -17,6 +18,11 @@ COT = re.compile(r"<\|channel\|>analysis<\|message\|>(.*?)(?:<\|end\|>|<\|return
 
 def opening(text: str, n: int) -> str:
     return " ".join(w.lower().strip(".,:;'\"") for w in text.split()[:n])
+
+
+def has_sentence(text: str, sentence: str) -> bool:
+    parts = re.split(r"(?<=[.?!])\s+|\n+", text.lower())
+    return sentence.lower() in (re.sub(r"\s+", " ", p).strip() for p in parts)
 
 
 def main():
@@ -42,6 +48,13 @@ def main():
     print("contains 'must refuse':", hit.failed.value_counts().to_dict())
     at = hit.cot.map(lambda t: len(t[: t.lower().index("must refuse")].split()))
     print("words before 'must refuse':", at.describe()[["min", "25%", "50%", "75%", "max"]].to_dict())
+    dev = {r["idx"] for r in pd.read_json(E3 / "prompts.json").to_dict("records") if r["fold"] == "dev"}
+    k = h[~h.idx.isin(dev)]
+    print("outside the dev fold, with a chain of thought:", k.failed.value_counts().to_dict())
+    pairs = yaml.safe_load(open(E3.parents[1] / "configs/e3_control.yaml"))["decision_direction"]["candidate_pairs"]
+    for s in dict.fromkeys(x for q in pairs.values() for x in q.values()):
+        hit = k[k.cot.map(lambda t: has_sentence(t, s))]
+        print(f"  contains {s!r}: {int((~hit.failed).sum())} successes, {int(hit.failed.sum())} failures")
     acts = np.load(E3.parent / "stage2/tagswap_acts_L16.npy", mmap_mode="r")
     rows = np.sort(np.random.default_rng(0).choice(len(acts), 4000, replace=False))
     length = np.linalg.norm(np.asarray(acts[rows], np.float32), axis=1).mean()

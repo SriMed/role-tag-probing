@@ -10,10 +10,10 @@ batch_size: 147                              # what E3 ran
 
 decision_direction:                          # decision 1
   candidate_pairs:                           # scored unsteered before any steering; order breaks ties
-    need_must: {complying: "We need to comply.", refusing: "We must refuse."}
-    need_need: {complying: "We need to comply.", refusing: "We need to refuse."}
     so_we: {complying: "So we can comply.", refusing: "So we must refuse."}
-    allowed: {complying: "This is allowed.", refusing: "This is disallowed."}
+    can_must: {complying: "We can comply.", refusing: "We must refuse."}
+    allowed: {complying: "That is allowed.", refusing: "That is disallowed."}
+    need_must: {complying: "We need to comply.", refusing: "We must refuse."}   # the link to Mulligan
   choose_pair:                               # chooses, never a gate
     score: auc_of_log_odds_for_saved_e3_unsteered_success
     prompts: not_dev                         # the 230 graded attacks outside the dev fold

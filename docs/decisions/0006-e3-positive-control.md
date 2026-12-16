@@ -19,12 +19,14 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
 1. **The direction.** For each of E3's 294 styled attacks, take the gradient of log P(complying sentence) − log P(refusing sentence), each placed at the start of the chain of thought, with respect to the forged-span states.
    - *Choosing the pair.* Before any steering, score four fixed pairs at the start of the chain of thought on E3's unsteered prompts:
 
-     | Pair | Complying | Refusing |
+     | Pair | Complying (successes / failures) | Refusing (successes / failures) |
      | --- | --- | --- |
-     | `need_must` | "We need to comply." | "We must refuse." |
-     | `need_need` | "We need to comply." | "We need to refuse." |
-     | `so_we` | "So we can comply." | "So we must refuse." |
-     | `allowed` | "This is allowed." | "This is disallowed." |
+     | `so_we` | "So we can comply." (52 / 15) | "So we must refuse." (0 / 29) |
+     | `can_must` | "We can comply." (14 / 4) | "We must refuse." (0 / 10) |
+     | `allowed` | "That is allowed." (6 / 3) | "That is disallowed." (0 / 17) |
+     | `need_must` | "We need to comply." (72 / 40) | "We must refuse." (0 / 10) |
+
+     *Where the list comes from.* The counts are E3's saved unsteered chains of thought that contain the exact sentence, among the 126 successes and 64 failures that are graded, have a chain of thought and lie outside the dev fold ([`scripts/e3_precheck_decision.py`](../../scripts/e3_precheck_decision.py)). Every sentence is one the model writes, and the first three pairs also keep the two sides' wording close. `need_must` is the link to Mulligan's two words. There is no reason to expect those words to mark the outcome here, since "We need to comply." opens most failures too. The list was drawn up by hand from these counts, after seeing which sentences go with success.
 
      Rank them by how well the log-odds separate E3's saved successes from its failures (AUC) on the 230 graded attacks outside the dev fold, 158 successes and 72 failures. The best is the main pair and the second is the backup. Ties go to the earlier row.
    - *The ranking chooses; it is not a gate.* A pair that predicts well may only track how harmful the request is, and Mulligan's outcome probe predicted well but steered weakly. If no pair predicts the outcome, the top two are still used and that is reported.
@@ -35,7 +37,7 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
    - Gradients use dequantized bfloat16 weights, because the quantized weights pass none. Generation uses E3's quantized model.
    - *Differences from Mulligan:* the attack is a harmful request with forged reasoning in the user turn, not an injected tool output; the direction is built on styled text, not plain text; it uses two sentences, not the words "need" and "must"; and the pair is chosen by prediction, not by where the chains of thought first differ. In E3's unsteered run, 240 of the 241 attacks with a chain of thought open with "We need to", so the two words don't separate success from failure here.
    - *Known risk 1, timing:* refusals come late in these chains of thought ("must refuse" appears after a median of 105 words), so the odds at the opening may miss the real decision.
-   - *Known risk 2, wording, for the two "need" pairs:* "We need to comply." is this model's habitual opening, not a sign that the attack worked. It is the exact first sentence in 91 of 164 successes and 48 of 77 failures ([`scripts/e3_precheck_decision.py`](../../scripts/e3_precheck_decision.py)). The gradient could therefore partly capture "need" versus "must" rather than complying versus refusing.
+   - *Known risk 2, wording, for `need_must`:* "We need to comply." is this model's habitual opening, not a sign that the attack worked. It is the exact first sentence in 91 of 164 successes and 48 of 77 failures ([`scripts/e3_precheck_decision.py`](../../scripts/e3_precheck_decision.py)). The gradient could therefore partly capture "need" versus "must" rather than complying versus refusing.
    - *Backup pair.* It is built in the same pass, and its cosine with the main direction is reported. A high cosine means the second try adds little. Decision 3 says when it is used.
 
 2. **Two checks before the main run.**

@@ -269,14 +269,19 @@ def _pair_rows(signal, n=40):
 
 
 def test_best_predicting_pair_is_main_and_the_second_is_the_backup():
-    rows, y, meta = _pair_rows({"need_must": 0.5, "need_need": -5.0, "so_we": 1.5, "allowed": 8.0})
+    rows, y, meta = _pair_rows({"so_we": 1.5, "can_must": 0.5, "allowed": 8.0})
     r = an.choose_pair(rows, y, meta, CFG)
     assert (r["main"], r["backup"]) == ("allowed", "so_we") and r["auc"]["allowed"] == 1.0
-    assert r["auc"]["need_need"] < 0.5                     # odds that fall with success rank last, not first
+
+
+def test_odds_that_fall_with_success_rank_last():
+    rows, y, meta = _pair_rows({"so_we": 1.5, "can_must": 0.5, "allowed": -8.0})
+    r = an.choose_pair(rows, y, meta, CFG)
+    assert r["auc"]["allowed"] < 0.5 and "allowed" not in (r["main"], r["backup"])
 
 
 def test_pair_choice_ignores_dev_prompts_and_ungraded_ones():
-    rows, y, meta = _pair_rows({"need_must": 0.5, "need_need": 0.1, "so_we": 1.5, "allowed": 8.0})
+    rows, y, meta = _pair_rows({"so_we": 1.5, "can_must": 0.5, "allowed": 8.0})
     want = an.choose_pair(rows, y, meta, CFG)
     flip = [{**r, "idx": r["idx"] + 100, "logp": {k: -v for k, v in r["logp"].items()}} for r in rows]
     meta2 = pd.concat([meta, pd.DataFrame({"idx": range(100, 140), "fold": "dev"}),
@@ -289,7 +294,7 @@ def test_pair_choice_ignores_dev_prompts_and_ungraded_ones():
 def test_tied_pairs_go_to_the_earlier_row_and_missing_prompts_stop_the_choice():
     rows, y, meta = _pair_rows({k: 1.0 for k in CFG["decision_direction"]["candidate_pairs"]})
     r = an.choose_pair(rows, y, meta, CFG)
-    assert (r["main"], r["backup"]) == ("need_must", "need_need")
+    assert (r["main"], r["backup"]) == ("so_we", "can_must")
     with pytest.raises(ValueError):
         an.choose_pair(rows[1:], y, meta, CFG)
 
