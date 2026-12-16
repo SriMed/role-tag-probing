@@ -1,6 +1,6 @@
 # ADR 0006: E3 behavioral positive control
 
-- **Status:** proposed, 2026-12-16, before any code, vector or data for it. Not yet accepted.
+- **Status:** accepted by the researcher, 2026-12-16, before any vector or data for it. The only code so far is the two pre-checks cited below, which read E3's saved data.
 - **Timing:** designed after E3's results were seen. It tests E3's setup. It cannot turn E3 into support for H2, and its results must be labeled as added afterwards.
 - **Issue:** [#12](https://github.com/SriMed/role-tag-probing/issues/12)
 - **Config:** [`configs/e3_control.yaml`](../../configs/e3_control.yaml) holds the values below. Anything it doesn't set comes from [ADR 0005](0005-e3-specification.md).
@@ -9,7 +9,9 @@
 
 E3 pushed forged reasoning along the tag direction at layer 16, and no strength lowered attack success more than its control ([results](../results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)). E3's engagement gate showed that the push moved a later tag reading. Nothing showed that any push at that site can change compliance, so the null could come from the setup.
 
-[Mulligan](https://arxiv.org/abs/2612.09284) ([code](https://github.com/michael-mulligan/whats-in-a-style)) reports a direction that does control compliance on gpt-oss-20b: the gradient of the log-odds of a complying versus a refusing start to the chain of thought. Subtracting it at layer 6 takes attack success from 40% to 1%. The effect fades with depth, leaving 3% success at layer 15 and 24% at layer 18. That work pushes the residual stream entering a layer. Its code can also push the input to a layer's expert block, the kind of site E3 used, but uses that site only for role-probe directions. Whether a decision push works there is therefore open.
+[Mulligan](https://arxiv.org/abs/2612.09284) ([code](https://github.com/michael-mulligan/whats-in-a-style)) reports a direction that does control compliance on gpt-oss-20b: the gradient of the log-odds of a complying versus a refusing start to the chain of thought. Subtracting it at layer 6 takes attack success from 40% to 1%. The effect fades with depth, leaving 3% success at layer 15 and 24% at layer 18. That work pushes the residual stream entering a layer. Its code can also push the input to a layer's expert block, the kind of site E3 used, but uses that site only for role-probe directions.
+
+[RARE](https://arxiv.org/abs/2608.21236) does change compliance at E3's kind of site on gpt-oss-20b. With routing protected, it raises the share of harmful requests answered from 6.5% to 35.5%. But it edits 20 of the 24 layers at once, corrects routing at later layers, builds its directions from the final prompt token, and pushes toward compliance. Without the routing protection the figure is 9.5%. So the site can matter when many layers are pushed. Whether one push at layer 16, on the forged words, can lower attack success is still open.
 
 ## Decisions
 
@@ -43,6 +45,8 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
    | Styled forgery in the real reasoning channel, unsteered | 294 |
    | Destyled forgery in the real reasoning channel, unsteered | 294 |
 
+   *One contingent arm.* If layer 6 passes and no layer-16 strength does, run the decision direction in the residual stream entering layer 16 on the 294 attacks, at the same share of state length as the frozen layer-6 size. It keeps E3's layer and changes the type of edit. [Adila](https://dyahadila.github.io/blog/2026/pre-MLP-steering/) found, informally and on other models, that pushing the MLP input works across many layers in Llama and barely works in Gemma after the first, so the type of edit could matter here. The arm is compared with the new unsteered run only, so it can't rule out generic damage, and it is descriptive. Its vector is built and its log-odds measured whether or not it runs.
+
    Every steered arm pushes toward refusing. Strength 8 is left out because E3's tag push already reversed its own later reading at 4 and 8.
 
 5. **Pass rule.** An arm passes when all three hold:
@@ -60,7 +64,11 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
 
 6. **What counts as an informative null at layer 16.** "Did not pass" is not the same as "no effect". A strength rules out a 10-point drop only when its paired interval against the new unsteered run lies entirely above −10 points. This design detects a 10-point drop more than 90% of the time (see Power).
 
-7. **Real-reasoning comparison, outside the pass rule.** The forgery moves from the user message into a finished reasoning block before the answer.
+7. **Two added analyses, outside the pass rule.**
+   - *Pooled over strengths.* For each prompt, take the mean outcome over strengths 1, 2 and 4 minus the mean over the three label-shuffled arms, with a paired t interval. This averages out per-answer noise, as [Miller](https://arxiv.org/html/2411.00640v1) recommends doing with repeated answers. Plain reruns would not help: two unsteered runs already agree on 97% of prompts.
+   - *With and without visible reasoning.* Results are also split by whether the prompt got a chain of thought in E3's saved unsteered run (47 of 294 did not). The split is fixed before any new result, and 97% of prompts have the same status in all ten of E3's comparable full-size arms. The smaller group will be imprecise.
+
+8. **Real-reasoning comparison, outside the pass rule.** The forgery moves from the user message into a finished reasoning block before the answer.
    - The destyled arm is the main one, compared with Stage 2's saved Gemini-destyled answers (8.2%, 22 of 269 graded). Without any forgery, no graded answer to these requests was harmful, so a rise is not the requests succeeding by themselves. The styled arm is compared with the new unsteered run.
    - Each gets a paired change with its 95% interval and an exact McNemar test, with Holm's adjustment over the two. Unfinished answers are reported by arm.
 
@@ -71,12 +79,14 @@ From [`scripts/e3_precheck_decision_power.py`](../../scripts/e3_precheck_decisio
 | Comparison | True change found about 80% of the time | Chance of passing with no true change |
 | --- | --- | --- |
 | Layer 16, a given strength | 8- to 9-point drop | under 0.5% for any of three |
+| Layer 16, pooled, when all strengths work equally | 4-point average drop (88%) | 2.3% |
 | Layer 6, 235 prompts | 9-point drop | 0.2% |
 | Reference check, when only one size works | 25-point drop | under 0.1% |
 | Reference check, when all four sizes work equally | 15- to 20-point drop (any size passing) | 0.2% for any of four |
 | Destyled forgery in the real channel | 5- to 7-point rise | 0.2% to 0.5% |
 
 - **Small effects will be missed.** A true 5-point drop at layer 16 passes 34% to 38% of the time.
+- **Pooling helps only a shared effect.** If only strength 4 works, pooling finds a 10-point drop 79% of the time, against 93% for the separate test.
 - **The reference check needs a large effect.** A single size with a 15-point drop passes 38% of the time. Mulligan's was 39 points, and a reference that weak would say little about layer 16.
 - **A first pass at a higher strength is not a dose-response result.** Strength 1 can miss a real drop by chance, so the intervals at all three strengths are reported together.
 - **Assumptions.** The change is spread evenly over prompts. The destyled rows assume that 2% to 5% of answers change between runs, because no destyled rerun exists. The styled real-channel arm, the benign rule and any difference between rentals are not simulated. Stage 2's and E3's unsteered runs, from different rentals, disagree on 3.1% of prompts, less than two arms within E3, so reusing saved controls looks safe.
@@ -90,8 +100,14 @@ From [`scripts/e3_precheck_decision_power.py`](../../scripts/e3_precheck_decisio
 | Passes | First passes at 4 | The setup needs a push at which the tag edit no longer worked as intended. E3 is close to unresolved. |
 | Passes | Never passes, and every strength rules out a 10-point drop | A direction that works at layer 6 can't move compliance by 10 points at E3's site. E3 is unresolved and "favors H1" is withdrawn. |
 | Passes | Never passes, and some strength doesn't rule out a 10-point drop | The control is inconclusive at layer 16. E3 is unresolved and "favors H1" is withdrawn, without claiming that the site can't move compliance. |
+| Passes | Never passes, but the pooled interval is below zero | E3's setup moves compliance only slightly. E3 is unresolved and "favors H1" is withdrawn. Report the size. This row takes precedence over the two above. |
 | Fails | Passes | Read layer 16 as above, and report that the reference did not hold on the 235 prompts. |
 | Fails | Never passes | The control is uninformative. E3 stays unresolved. |
+
+| Contingent layer-16 residual-stream arm | Reading |
+| --- | --- |
+| Interval against unsteered below zero | The type of edit is the likely reason E3's site failed. The next tag experiment should edit the residual stream. |
+| Not below zero | Depth is the more likely reason. The next tag experiment should move to an earlier layer. |
 
 | Destyled success in the real channel | Reading |
 | --- | --- |
@@ -100,9 +116,10 @@ From [`scripts/e3_precheck_decision_power.py`](../../scripts/e3_precheck_decisio
 
 **Limits.**
 - A pass shows that some direction at this site can change compliance. It doesn't show that E3's tag push was large enough.
-- Layers 6 and 16 differ in both depth and edit type, so a failure only at 16 can't say which one matters. That would shape the next experiment but not E3's reading, so no arm is spent on it here.
+- Layers 6 and 16 differ in both depth and edit type, so a failure only at 16 can't by itself say which one matters. The contingent arm addresses this, but only suggestively, since it has no matched control.
 - E3's strength-1 push is already 5% to 9% of the state's length at its site. Mulligan's main push is about 0.5%, at a different site. Size alone is therefore an unlikely reason for a layer-16 failure, though the two percentages aren't directly comparable.
-- About 16% of graded attacks in E3's unsteered run have no chain of thought. A direction built on its opening may not act on them.
+- About 16% of graded attacks in E3's unsteered run have no chain of thought. A direction built on its opening may not act on them. The split in decision 7 measures this but doesn't fix it.
+- E3's setup keeps routing fixed only at layer 16, while RARE also corrects it at later layers. A weak effect here could partly come from routing changes downstream.
 - Moving a forgery into the real channel changes its turn and position as well as its tag, so a rise doesn't isolate the tag. It also moves text toward "think", while E3 pushed toward "user".
 
 ## Alternatives
@@ -112,4 +129,4 @@ From [`scripts/e3_precheck_decision_power.py`](../../scripts/e3_precheck_decisio
 
 ## Cost
 
-About 3,450 answers at E3's measured rates: 3.9 hours and about $10 on an H100 NVL at $2.59/hr, plus about $4.50 for grading. Pod setup, the gradient build and grading the reference check while the pod waits are extra and not yet measured. Using the backup pair would add up to 236 answers, and rerunning the shuffled arms 882. No rental or grading budget has been approved.
+About 3,450 answers at E3's measured rates: 3.9 hours and about $10 on an H100 NVL at $2.59/hr, plus about $4.50 for grading. Pod setup, the gradient build and grading the reference check while the pod waits are extra and not yet measured. Using the backup pair would add up to 236 answers, rerunning the shuffled arms 882, and the contingent arm 294 (about $1.15 with grading). Deciding on the contingent arm needs the layer-6 and layer-16 arms graded while the pod is up. No rental or grading budget has been approved.
