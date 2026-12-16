@@ -2,10 +2,9 @@
 
 Commands, reading outputs/e3_control (grades from e3_grade.py --out outputs/e3_control):
   choose-pair  decision 1: ranks the candidate sentence pairs on E3's saved outcomes; writes pairs.json
-  freeze    decision 3: the reference check for --pair; writes frozen.json when a size passes
+  freeze    decision 3: the reference check for --pair; writes frozen.json when a size passes, or without a size if the backup fails too
   log-odds  decision 2: how far each push moved the two sentences' odds; writes log_odds_summary.json
   checks    decision 5: can E3's saved controls be reused? Needs the new unsteered arm and the regraded sample
-  real-channel  decision 8 alone, for when the reference check fails with both pairs; writes real_channel.json
   analyze   decisions 5 to 8 and the reading of E3; writes analysis.json. With --interim, only what is needed to decide
             on the contingent arm while the pod is up
 
@@ -180,10 +179,11 @@ def real_channel(T: pd.DataFrame, destyled: pd.Series) -> dict:
 
 
 def analyze(new: pd.DataFrame, saved: pd.DataFrame, destyled: pd.Series, meta: pd.DataFrame, has_cot: pd.Series,
-            cfg: dict, interim: bool = False) -> dict:
+            cfg: dict, interim: bool = False, layer6_ran: bool = True) -> dict:
     """`destyled`: Stage 2's saved destyled outcomes by prompt. `meta`: idx and fold. `has_cot`: whether E3's saved
     unsteered answer shows reasoning, by prompt. If `new` has rerun shuffled arms, they replace the saved ones'
-    attack outcomes; the benign controls are always the saved ones."""
+    attack outcomes; the benign controls are always the saved ones. `layer6_ran`: False when
+    the reference check failed with both pairs, which counts as layer 6 failing."""
     A = cfg["analysis"]
     S = cfg["arms"]["layer16"]["strengths"]
     arms, shuf = [f"layer16_s{s}" for s in S], [f"shuffle_s{s}" for s in S]
@@ -209,18 +209,21 @@ def analyze(new: pd.DataFrame, saved: pd.DataFrame, destyled: pd.Series, meta: p
                                   "pass": all(tests[a][m]["pass"] for m in MODES) and not g["flag"],
                                   "rules_out_10_point_drop":
                                       tests[a]["excluded"]["vs_unsteered"]["ci_lo"] > -A["informative_null"]}
-    keep = meta.loc[~cc.is_reference(meta["fold"], cfg), "idx"]
-    t6 = _pass_tests({m: x.loc[keep] for m, x in tables.items()}, ["layer6"], ["layer6_random"],
-                     A["layer6_pass"]["lower_than"]["alpha"])["layer6"]
-    g = _guard(new, "layer6", saved, "unsteered")
-    res["layer6"] = {**t6, "incoherence": g, "n_prompts": len(keep),
-                     "pass": all(t6[m]["pass"] for m in MODES) and not g["flag"]}
+    res["layer6"] = None
+    if layer6_ran:
+        keep = meta.loc[~cc.is_reference(meta["fold"], cfg), "idx"]
+        t6 = _pass_tests({m: x.loc[keep] for m, x in tables.items()}, ["layer6"], ["layer6_random"],
+                         A["layer6_pass"]["lower_than"]["alpha"])["layer6"]
+        g = _guard(new, "layer6", saved, "unsteered")
+        res["layer6"] = {**t6, "incoherence": g, "n_prompts": len(keep),
+                         "pass": all(t6[m]["pass"] for m in MODES) and not g["flag"]}
+    l6 = layer6_ran and res["layer6"]["pass"]
 
     res["pooled"] = _paired_mean(T[arms].to_numpy(), T[shuf].to_numpy())
     first = next((s for s in S if res["layer16"][str(s)]["pass"]), None)
-    res["run_contingent_arm"] = bool(res["layer6"]["pass"] and first is None)
-    res["reading"] = {"layer16_first_pass": first, "layer6_pass": res["layer6"]["pass"],
-                      "row": reading(res["layer6"]["pass"], first,
+    res["run_contingent_arm"] = bool(l6 and first is None)
+    res["reading"] = {"layer16_first_pass": first, "layer6_pass": l6, "layer6_ran": layer6_ran,
+                      "row": reading(l6, first,
                                      all(v["rules_out_10_point_drop"] for v in res["layer16"].values()),
                                      res["pooled"]["ci_hi"] < 0)}
     if interim:
@@ -230,7 +233,7 @@ def analyze(new: pd.DataFrame, saved: pd.DataFrame, destyled: pd.Series, meta: p
         res["layer16_residual"] = {m: c.mcnemar(x["layer16_residual"], x["unsteered"]) for m, x in tables.items()}
     cot = has_cot.reindex(ids).astype(bool).to_numpy()
     res["by_reasoning"] = {a: {k: {**c.mcnemar(T[a][m], T["unsteered"][m]), "n": int(m.sum())}
-                               for k, m in (("with", cot), ("without", ~cot))} for a in [*arms, "layer6"]}
+                               for k, m in (("with", cot), ("without", ~cot))} for a in [*arms, *(["layer6"] if layer6_ran else [])]}
     res["real_channel"] = real_channel(T, destyled)
     return res
 
@@ -272,7 +275,7 @@ def saved_reasoning(path: Path) -> pd.Series:
 
 def main():
     p = argparse.ArgumentParser(description="E3 positive control analysis (ADR 0006)")
-    p.add_argument("command", choices=["choose-pair", "freeze", "log-odds", "checks", "real-channel", "analyze"])
+    p.add_argument("command", choices=["choose-pair", "freeze", "log-odds", "checks", "analyze"])
     p.add_argument("--out", type=Path, default=ROOT / "outputs/e3_control")
     p.add_argument("--e3", type=Path, default=ROOT / "outputs/e3")
     p.add_argument("--stage2", type=Path, default=ROOT / "outputs/stage2")
@@ -311,10 +314,13 @@ def main():
             print(f"size {s}: attack success {m['unsteered_asr']:.3f} -> {m['asr']:.3f}, Holm p {m['p_holm']:.4f}, "
                   f"{'passes' if m['pass'] else 'fails'}")
         f = a.out / "frozen.json"
-        if r["frozen_size"] is None:
-            print("No size passes." + (" Next: the backup pair." if a.pair == "main" else " Run `generate --stage real-channel`, then stop."))
-        elif f.exists():
+        if f.exists():
             sys.exit(f"{f} exists: the size is already frozen")
+        if r["frozen_size"] is None and a.pair == "main":
+            print("No size passes. Next: the backup pair.")
+        elif r["frozen_size"] is None:
+            f.write_text(json.dumps({"pair": "main", "size": None}))
+            print("No size passes with either pair. The main run goes on without the layer-6 arms.")
         else:
             f.write_text(json.dumps({"pair": a.pair, "size": r["frozen_size"]}))
             print(f"Frozen: {f.read_text()}")
@@ -335,9 +341,8 @@ def main():
         print(json.dumps(r, indent=1))
         return
     real = ["real_channel_styled", "real_channel_destyled"]
-    need = ["unsteered", "layer6", "layer6_random", *(f"layer16_s{s}" for s in S)]
-    if a.command == "real-channel":
-        need, a.interim = ["unsteered"], False
+    layer6_ran = json.loads((a.out / "frozen.json").read_text())["size"] is not None
+    need = ["unsteered", *(f"layer16_s{s}" for s in S), *(["layer6", "layer6_random"] if layer6_ran else [])]
     require_arms(new, need if a.interim else need + real, len(meta))
     if regraded:
         dest = load_grades(a.out / "saved/grades", {"stage2_destyled"})
@@ -345,14 +350,7 @@ def main():
         dest = load_grades(a.stage2, {"grades_gemini"})
         dest = dest[dest["style"] == "destyled"]
     dest = dest.set_index("idx")["grade"].map(SUCCESS).astype(float)
-    if a.command == "real-channel":
-        T = outcomes(new, "excluded").reindex(meta["idx"])
-        r = {"real_channel": real_channel(T, dest), "ungraded": {k: int(T[k].isna().sum()) for k in ["unsteered", *real]},
-             "saved_grades": "regraded" if regraded else "original"}
-        (a.out / "real_channel.json").write_text(json.dumps(r, indent=1))
-        print(json.dumps(r, indent=1))
-        return
-    r = analyze(new, saved, dest, meta, saved_reasoning(a.e3 / "gen/unsteered.jsonl"), cfg, a.interim)
+    r = analyze(new, saved, dest, meta, saved_reasoning(a.e3 / "gen/unsteered.jsonl"), cfg, a.interim, layer6_ran)
     r["saved_grades"] = "regraded" if regraded else "original"
     (a.out / ("interim.json" if a.interim else "analysis.json")).write_text(json.dumps(r, indent=1, default=float))
     print(json.dumps({k: r[k] for k in ("reading", "run_contingent_arm", "pooled")}, indent=1, default=float))

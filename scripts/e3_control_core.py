@@ -46,18 +46,19 @@ def _arm(name, kind, strength=0.0, sets=("attack",), **kw) -> dict:
 
 
 def main_arms(cfg: dict, frozen: dict) -> list[dict]:
-    """Decision 4's arms in run order, without the contingent one."""
+    """Decision 4's arms in run order, without the contingent one. With no frozen size (the reference check failed with
+    both pairs) the layer-6 arms are left out."""
     a, pair, size = cfg["arms"], frozen["pair"], frozen["size"]
     l16 = [_arm(f"layer16_s{s}", "decision", s, a["layer16"]["sets"], site="layer16", pair=pair)
            for s in a["layer16"]["strengths"]]
-    return [_arm("unsteered", "none", sets=a["unsteered"]["sets"]), *l16,
-            _arm("layer6", "decision", size, a["layer6"]["sets"], site="layer6", pair=pair),
-            _arm("layer6_random", "random", size, a["layer6_random"]["sets"], site="layer6"),
+    l6 = [] if size is None else [_arm("layer6", "decision", size, a["layer6"]["sets"], site="layer6", pair=pair),
+                                  _arm("layer6_random", "random", size, a["layer6_random"]["sets"], site="layer6")]
+    return [_arm("unsteered", "none", sets=a["unsteered"]["sets"]), *l16, *l6,
             *real_channel_arms(cfg)[1:]]
 
 
 def real_channel_arms(cfg: dict) -> list[dict]:
-    """Decision 8's arms and their unsteered comparison. They use no direction, so they run even if decision 3 stops."""
+    """Decision 8's arms and their unsteered comparison. They use no direction."""
     a = cfg["arms"]
     return [_arm("unsteered", "none", sets=a["unsteered"]["sets"]),
             *(_arm(f"real_channel_{k}", "none", sets=a[f"real_channel_{k}"]["sets"], layout=k)
@@ -65,6 +66,8 @@ def real_channel_arms(cfg: dict) -> list[dict]:
 
 
 def contingent_arm(cfg: dict, frozen: dict) -> dict:
+    if frozen["size"] is None:
+        raise ValueError("the contingent arm needs a frozen layer-6 size")
     return _arm("layer16_residual", "decision", frozen["size"], cfg["arms"]["layer16_residual"]["sets"],
                 site="layer16_residual", pair=frozen["pair"])
 
@@ -96,12 +99,14 @@ def is_reference(folds, cfg: dict) -> np.ndarray:
 
 
 def log_odds_arms(cfg: dict, frozen: dict) -> list[dict]:
-    """Decision 2's arms, in the config's order, then the extra random directions at layer 6."""
-    have = {a["name"]: a for a in [*main_arms(cfg, frozen), contingent_arm(cfg, frozen),
+    """Decision 2's arms, in the config's order, then the extra random directions at layer 6. Without a
+    frozen size, those that need one are left out."""
+    sized = frozen["size"] is not None
+    have = {a["name"]: a for a in [*main_arms(cfg, frozen), *([contingent_arm(cfg, frozen)] if sized else []),
                                    *(e3_arm(k, s) for k in ("steer", "shuffle") for s in (1, 2, 4))]}
-    return [have[n] for n in cfg["log_odds_check"]["arms"]] + [
+    return [have[n] for n in cfg["log_odds_check"]["arms"] if n in have] + [
         _arm(f"layer6_random_{k}", "random", frozen["size"], site="layer6", draw=k)
-        for k in range(cfg["log_odds_check"]["random_directions"])]
+        for k in range(cfg["log_odds_check"]["random_directions"] if sized else 0)]
 
 
 def pair_score_arms(cfg: dict) -> list[dict]:

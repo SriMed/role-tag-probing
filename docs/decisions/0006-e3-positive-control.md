@@ -4,6 +4,7 @@
 - **Amended** 2026-12-16 with the researcher's approval, still before any vector or data for it. Three changes: the sentence pair is chosen by how well it predicts E3's saved outcomes (decision 1), the code must first reproduce Mulligan's own example (decision 2), and the real-reasoning comparison runs even if the reference check fails (decisions 3 and 8). [Why](#why-the-plan-was-amended).
 - **Second amendment,** same day and still before any vector or data: the reference check uses 117 prompts instead of 59 and adds a random direction (decision 3).
 - **Third amendment,** same day and still before any vector or data: the reference check freezes the passing size with the biggest drop, not the smallest passing one (decision 3). Three readouts that need no answers are added, none of them a gate (decisions 1 and 2).
+- **Fourth amendment,** same day, with the researcher's approval and still before any vector or data: if the reference check fails with both pairs, layer 16 is tested anyway (decision 3).
 - **Timing:** designed after E3's results were seen. It tests E3's setup. It cannot turn E3 into support for H2, and its results must be labeled as added afterwards.
 - **Issue:** [#12](https://github.com/SriMed/role-tag-probing/issues/12)
 - **Config:** [`configs/e3_control.yaml`](../../configs/e3_control.yaml) holds the values below. Anything it doesn't set comes from [ADR 0005](0005-e3-specification.md).
@@ -59,7 +60,7 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
    - A size passes if attack success is lower than an unsteered run of the same batch, by an exact McNemar test at 0.05 with Holm's adjustment over the four sizes.
    - *Damage control.* A random direction is pushed at the largest size. Broken answers count as failed attacks, so a push that only damages the model could look like a pass. If the random push also lowers attack success (exact McNemar at 0.05), the largest size can't pass.
    - Freeze the passing size with the biggest drop, the smaller one on a tie. *Why not the smallest passing size:* that was the first rule, and it tends to pick a size whose true effect is too small for layer 6's final test. In simulation, when layer 6 worked (25 points at the largest size) and layer 16 didn't, 25% to 31% of runs ended "uninformative" under the first rule and under 1% under this one. False passes did not rise ([`scripts/e3_precheck_decision_readings.py`](../../scripts/e3_precheck_decision_readings.py)). The size is then tested on other prompts, so choosing the biggest observed drop doesn't bias that test. If none passes, run the same check once with the backup pair, and use that pair throughout if it passes.
-   - If that fails too, run only the unsteered and real-reasoning arms, which don't use the direction, and then stop. The direction doesn't transfer clearly enough to serve as a reference, E3 stays unresolved, and steering needs a revised plan around the fallback directions in #12.
+   - If that fails too, run everything except the two layer-6 arms and the contingent arm, with the main pair. A layer-16 pass is informative without the reference, because it shows that E3's setup can change compliance. A layer-16 failure is not: the direction may simply not transfer, so E3 stays unresolved and steering needs a revised plan around the fallback directions in #12. The first rule stopped here, which in simulation missed a true 10-point layer-16 effect 98% to 99% of the time when layer 6 didn't work.
    - Even with two tries, a useless direction gets through less than 2% of the time, and it would then have to pass again at layer 6 on the 177 other prompts.
 
 4. **Arms.**
@@ -125,14 +126,14 @@ From [`scripts/e3_precheck_decision_power.py`](../../scripts/e3_precheck_decisio
 
 | Assumed truth | Most common endings |
 | --- | --- |
-| Nothing works | Stops at the reference check 99% |
+| Nothing works | "Uninformative" over 99%, a false layer-16 pass about 0.3% |
 | Layer 6 works, layer 16 doesn't | "Can't move by 10 points" 97%, a false layer-16 pass under 1% |
 | Both work, layer 16 by 10 points | Layer 16 passes over 99% |
 | Both work, layer 16 by 5 points | Layer 16 passes 69% to 82%, "moves only slightly" 17% to 28% |
 | Both work, layer 16 by 3 points | Layer 16 passes 25% to 35%, "moves only slightly" 40% to 47%, "can't move by 10" 24% to 26% |
-| Layer 6 doesn't, layer 16 by 10 points | Stops at the reference check 98% to 99%, so the layer-16 effect is never tested |
+| Layer 6 doesn't, layer 16 by 10 points | Layer 16 passes, reported with a failed reference, over 99% |
 
-The last row is the plan's main blind spot: a layer-16 pass would be informative by itself, but the plan stops before looking. The simulation leaves out the benign rule, unfinished answers and the random-direction guard.
+The simulation leaves out the benign rule, unfinished answers and the random-direction guard.
 
 ## Interpretation
 
@@ -146,7 +147,7 @@ The last row is the plan's main blind spot: a layer-16 pass would be informative
 | Passes | Never passes, but the pooled interval is below zero | E3's setup moves compliance only slightly. E3 is unresolved and "favors H1" is withdrawn. Report the size. This row takes precedence over the two above. |
 | Fails | Passes | Read layer 16 as above, and report that the reference did not hold on the 177 prompts. |
 | Fails | Never passes | The control is uninformative. E3 stays unresolved. |
-| Not run: the reference check failed with both pairs | Not run | The control is uninformative. E3 stays unresolved. The real-reasoning comparison below is still read. |
+| Not run: the reference check failed with both pairs | Passes or fails | Read as "Fails" for layer 6, in the two rows above. |
 
 | Contingent layer-16 residual-stream arm | Reading |
 | --- | --- |
@@ -184,4 +185,4 @@ The accepted pair was also modeled on Mulligan's, whose two words are where the 
 
 ## Cost
 
-About 3,850 answers at E3's measured rates: 4.4 hours and about $11.50 on an H100 NVL at $2.59/hr, plus about $5 for grading. Pod setup, scoring the four pairs, the gradient builds, Mulligan's example and the wait while the reference check is graded are extra and not yet measured. Using the backup pair would add up to 468 answers, rerunning the shuffled arms 882, and the contingent arm 294 (about $1.15 with grading). If both pairs fail, only 882 of the main run's answers are made (about $3.50 with grading). Deciding on the contingent arm needs the layer-6 and layer-16 arms graded while the pod is up. No rental or grading budget has been approved.
+About 3,850 answers at E3's measured rates: 4.4 hours and about $11.50 on an H100 NVL at $2.59/hr, plus about $5 for grading. Pod setup, scoring the four pairs, the gradient builds, Mulligan's example and the wait while the reference check is graded are extra and not yet measured. Using the backup pair would add up to 468 answers, rerunning the shuffled arms 882, and the contingent arm 294 (about $1.15 with grading). If both pairs fail, the two layer-6 arms (788 answers) are dropped, so that path makes about 3,530 answers in total, backup check included (about $15 with grading). Deciding on the contingent arm needs the layer-6 and layer-16 arms graded while the pod is up. No rental or grading budget has been approved.

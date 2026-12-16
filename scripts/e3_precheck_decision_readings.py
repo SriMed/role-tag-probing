@@ -11,7 +11,7 @@ it from the prompts whose outcome already varied across E3's flat arms before to
 Outcome, 2026-12-16, before any data: freezing the smallest passing size ended "uninformative" in 25% to 31% of runs
 where layer 6 worked and layer 16 didn't. Freezing the biggest drop brings that under 1%, so the plan was changed. If
 only layer 16 works, stopping at the reference check misses it 98% to 99% of the time. Going on instead finds it over
-99% of the time, and a false layer-16 pass stays under 0.5% when nothing works.
+99% of the time, and a false layer-16 pass stays under 0.5% when nothing works. The plan now goes on.
 
 Usage: uv run --with numpy --with pandas --with scipy --with pyyaml python scripts/e3_precheck_decision_readings.py
 """

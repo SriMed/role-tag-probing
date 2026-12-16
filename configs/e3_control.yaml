@@ -69,7 +69,7 @@ reference_check:                             # decision 3
   random_direction: {size: largest, blocks_largest_size_if: lower_than_unsteered_at_0.05}   # guards against damage
   freeze: passing_size_with_the_biggest_drop # ties go to the smaller size
   if_none: try_backup_pair_once              # same sizes and rule
-  if_backup_fails: run_unsteered_and_real_channel_arms_then_stop
+  if_backup_fails: run_all_but_the_layer6_arms  # layer 16 with the main pair; no contingent arm
 
 arms:                                        # decision 4
   unsteered: {sets: [attack]}

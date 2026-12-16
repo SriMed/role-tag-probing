@@ -10,7 +10,8 @@ Phases, in order. Each writes to --out and resumes where it stopped:
   example     GPU: decision 2's gate, Mulligan's example on the quantized model. Stop and fix the code if it fails
   reference   GPU: decision 3's arms for --pair. Grade, then `e3_control_analyze.py freeze`
   log-odds    GPU: decision 2, prefill only
-  generate    GPU: the main arms, or --stage contingent / rerun-shuffle / real-channel (the last needs no frozen size)
+  generate    GPU: the main arms, or --stage contingent / rerun-shuffle. If the reference check failed with both pairs,
+              frozen.json holds no size and the layer-6 arms are left out
   regrade-sample, saved-controls   CPU: lay out saved answers for regrading (decision 5)
 
 --smoke swaps in a tiny random gpt-oss at the real width, a few prompts and 8 new tokens, to run the GPU phases on CPU.
@@ -473,7 +474,7 @@ def reference_parts(inp: dict, cfg: dict) -> dict:
 
 def stage_arms(stage: str, cfg: dict, frozen: dict) -> list[dict]:
     return {"main": lambda: cc.main_arms(cfg, frozen), "contingent": lambda: [cc.contingent_arm(cfg, frozen)],
-            "rerun-shuffle": lambda: cc.rerun_shuffle_arms(cfg), "real-channel": lambda: cc.real_channel_arms(cfg)}[stage]()
+            "rerun-shuffle": lambda: cc.rerun_shuffle_arms(cfg)}[stage]()
 
 
 def _read(path: Path) -> list[dict]:
@@ -529,7 +530,9 @@ def dry_run(a, ctx):
         ctx["V"] = {f"{p}_{n}": c.unit(rng.normal(size=(ng, d))) for p in ("main", "backup") for n in cc.SITES} | {
             f"length_{n}": np.ones(ng) for n in cc.SITES} | {"random_layer6": c.unit(rng.normal(size=d))}
         print("vectors: not built yet, so edits are checked with random stand-ins")
-    frozen = ctx["frozen"] or {"pair": "main", "size": cfg["reference_check"]["sizes"][0]}
+    frozen = {"pair": "main", "size": cfg["reference_check"]["sizes"][0]}
+    if ctx["frozen"] and ctx["frozen"]["size"] is not None:
+        frozen = ctx["frozen"]
 
     cands = candidate_sentences(cfg)
     print("sentence pairs:", {k: ctx["pairs"][k] for k in ("main", "backup")} if ctx["pairs"] else "not chosen yet")
@@ -637,7 +640,7 @@ def main():
     p.add_argument("--mulligan", type=Path, default=None, help="gradients, example, dry-run: clone of Mulligan's code")
     p.add_argument("--cache-dir", default="/root/hf")
     p.add_argument("--pair", choices=["main", "backup"], default="main", help="reference: which sentence pair")
-    p.add_argument("--stage", choices=["main", "contingent", "rerun-shuffle", "real-channel"], default="main")
+    p.add_argument("--stage", choices=["main", "contingent", "rerun-shuffle"], default="main")
     p.add_argument("--arms", default=None, help="generate: comma-separated arm names, to set the order or split work")
     p.add_argument("--prefill-batch", type=int, default=16)
     p.add_argument("--smoke", action="store_true")
@@ -665,8 +668,7 @@ def main():
         return dry_run(a, ctx)
     if a.phase == "pair-scores":
         return pair_scores(a, ctx, *get_model(a, ctx))
-    real = a.phase == "generate" and a.stage == "real-channel"
-    if ctx["pairs"] is None and not real:
+    if ctx["pairs"] is None:
         raise SystemExit("choose the sentence pairs first (e3_control_analyze.py choose-pair)")
     if a.phase in ("gradients", "example") and a.mulligan is None:
         p.error(f"{a.phase} needs --mulligan, a clone of {cfg['mulligan_example']['repo']}")
@@ -676,13 +678,13 @@ def main():
         return gradients(a, ctx, *get_model(a, ctx, dequantized=True))
     if a.phase == "example":
         return example(a, ctx, *get_model(a, ctx))
-    if ctx["V"] is None and not real:
+    if ctx["V"] is None:
         raise SystemExit("build the vectors first")
     if a.phase == "reference" and not a.smoke:
         f = a.out / "example.json"
         if not f.exists() or not json.loads(f.read_text())["reproduced"]:
             raise SystemExit("Mulligan's example must be reproduced first (the example phase)")
-    if a.phase != "reference" and not real and ctx["frozen"] is None:
+    if a.phase != "reference" and ctx["frozen"] is None:
         raise SystemExit("freeze the layer-6 size first (e3_control_analyze.py freeze)")
     if a.phase == "reference":
         return generate(a, ctx, *get_model(a, ctx), cc.reference_arms(cfg, a.pair), reference_parts(inp, cfg))

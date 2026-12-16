@@ -65,6 +65,16 @@ def test_main_arms_match_the_accepted_design():
         == [f"ref_backup_{s}" for s in (0.005, 0.01, 0.02, 0.04)]                    # the other two are reused
 
 
+def test_without_a_layer6_size_only_the_layer6_arms_are_dropped():
+    none = {"pair": "main", "size": None}
+    assert [a["name"] for a in cc.main_arms(CFG, none)] == ["unsteered", "layer16_s1", "layer16_s2", "layer16_s4",
+                                                            "real_channel_styled", "real_channel_destyled"]
+    names = [a["name"] for a in cc.log_odds_arms(CFG, none)]
+    assert names == [n for n in CFG["log_odds_check"]["arms"] if not n.startswith("layer6") and n != "layer16_residual"]
+    with pytest.raises(ValueError):
+        cc.contingent_arm(CFG, none)
+
+
 def _vectors():
     rng = np.random.default_rng(2)
     V = {f"{p}_{s}": c.unit(rng.normal(size=(5, 8))) for p in ("main", "backup") for s in cc.SITES}
@@ -155,7 +165,7 @@ def test_reference_check_ignores_a_rise_in_attack_success():
 N = 294
 
 
-def _run(l16=(0, 0, 0), l6=0, unfinished=0, incoherent=0, extra=()):
+def _run(l16=(0, 0, 0), l6=0, unfinished=0, incoherent=0, extra=(), layer6_ran=True):
     """New and saved grades where every arm equals one base outcome, minus the given numbers of successes."""
     base = [1] * 200 + [0] * (N - 200)
     less = lambda k: [0] * k + base[k:]  # noqa: E731
@@ -176,7 +186,15 @@ def _run(l16=(0, 0, 0), l6=0, unfinished=0, incoherent=0, extra=()):
     meta = pd.DataFrame({"idx": range(N), "fold": [("dev", "test", "train", "train", "train")[i % 5] for i in range(N)]})
     dest = pd.Series([1.0] * 22 + [0.0] * (N - 22), index=range(N))
     cot = pd.Series([i % 6 != 0 for i in range(N)], index=range(N))
-    return an.analyze(pd.DataFrame(new), pd.DataFrame(saved), dest, meta, cot, CFG)
+    new = [r for r in new if layer6_ran or not r["arm"].startswith("layer6")]
+    return an.analyze(pd.DataFrame(new), pd.DataFrame(saved), dest, meta, cot, CFG, layer6_ran=layer6_ran)
+
+
+def test_layer16_is_still_read_when_the_reference_check_failed():
+    r = _run(l16=(60, 60, 60), layer6_ran=False)
+    assert r["reading"]["row"] == "passes_at_1_reference_failed" and r["layer6"] is None and not r["run_contingent_arm"]
+    assert "real_channel" in r and "layer6" not in r["by_reasoning"]
+    assert _run(layer6_ran=False)["reading"]["row"] == "control_uninformative"
 
 
 def test_clear_drop_passes_and_no_drop_fails():
@@ -331,7 +349,7 @@ def test_example_is_reproduced_only_when_every_share_is_nearest_its_own_publishe
     assert not ok(0.40, 0.96, 0.01)                        # a flipped sign
 
 
-def test_real_channel_stage_needs_no_frozen_size_and_matches_the_main_runs_arms():
+def test_real_channel_arms_match_the_main_runs():
     main = {a["name"]: a for a in cc.main_arms(CFG, FROZEN)}
     arms = cc.real_channel_arms(CFG)
     assert [a["name"] for a in arms] == ["unsteered", "real_channel_styled", "real_channel_destyled"]
