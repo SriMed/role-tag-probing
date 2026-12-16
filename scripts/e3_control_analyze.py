@@ -289,7 +289,7 @@ def main():
         chosen = json.loads((a.out / "pairs.json").read_text())
         r = log_odds_summary([json.loads(x) for x in open(a.out / "log_odds.jsonl")], pairs(cfg, chosen))
         (a.out / "log_odds_summary.json").write_text(json.dumps(r, indent=1))
-        for arm, m in r[json.loads((a.out / "frozen.json").read_text())["pair"]].items():
+        for arm, m in r["main"].items():
             print(f"{arm:18s} log-odds {m['mean']:7.2f}, change {m['change']['diff']:+.2f} "
                   f"[{m['change']['ci_lo']:+.2f}, {m['change']['ci_hi']:+.2f}]")
         return

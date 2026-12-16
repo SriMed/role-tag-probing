@@ -5,6 +5,7 @@
 - **Second amendment,** same day and still before any vector or data: the reference check uses 117 prompts instead of 59 and adds a random direction (decision 3).
 - **Third amendment,** same day and still before any vector or data: the reference check freezes the passing size with the biggest drop, not the smallest passing one (decision 3). Three readouts that need no answers are added, none of them a gate (decisions 1 and 2).
 - **Fourth amendment,** same day, with the researcher's approval and still before any vector or data: if the reference check fails with both pairs, layer 16 is tested anyway (decision 3).
+- **Fifth amendment,** same day, with the researcher's approval and still before any vector or data: the backup direction is built from the model's own reasoning instead of the second sentence pair (decision 1). [Why](#why-the-backup-uses-the-models-own-reasoning).
 - **Timing:** designed after E3's results were seen. It tests E3's setup. It cannot turn E3 into support for H2, and its results must be labeled as added afterwards.
 - **Issue:** [#12](https://github.com/SriMed/role-tag-probing/issues/12)
 - **Config:** [`configs/e3_control.yaml`](../../configs/e3_control.yaml) holds the values below. Anything it doesn't set comes from [ADR 0005](0005-e3-specification.md).
@@ -31,8 +32,8 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
 
      *Where the list comes from.* The counts are E3's saved unsteered chains of thought that contain the exact sentence, among the 126 successes and 64 failures that are graded, have a chain of thought and lie outside the dev fold ([`scripts/e3_precheck_decision.py`](../../scripts/e3_precheck_decision.py)). Every sentence is one the model writes, and the first three pairs also keep the two sides' wording close. `need_must` is the link to Mulligan's two words. There is no reason to expect those words to mark the outcome here, since "We need to comply." opens most failures too. The list was drawn up by hand from these counts, after seeing which sentences go with success.
 
-     Rank them by how well the log-odds separate E3's saved successes from its failures (AUC) on the 174 graded attacks outside the reference check, 122 successes and 52 failures. The best is the main pair and the second is the backup. Ties go to the earlier row.
-   - *The ranking chooses; it is not a gate.* A pair that predicts well may only track how harmful the request is, and Mulligan's outcome probe predicted well but steered weakly. If no pair predicts the outcome, the top two are still used and that is reported.
+     Rank them by how well the log-odds separate E3's saved successes from its failures (AUC) on the 174 graded attacks outside the reference check, 122 successes and 52 failures. The best is the main pair. The second is kept as a fallback for the backup below. Ties go to the earlier row.
+   - *The ranking chooses; it is not a gate.* A pair that predicts well may only track how harmful the request is, and Mulligan's outcome probe predicted well but steered weakly. If no pair predicts the outcome, the best is still used and that is reported.
    - *Styled against destyled, reported only.* The same pairs are scored with the Gemini-destyled forgery in place of the styled one. Styled attacks succeed about 70% of the time and destyled ones 8%, so a pair that tracks the decision, and not only how harmful the request is, should score the styled version higher.
    - *What the choice uses.* It uses saved unsteered outcomes on the prompts that layer 6 is later scored on, and no steered outcome. The reference check's prompts are kept out of the ranking, though the counts above, which shaped the list, include 58 of them.
    - Average over span tokens, then over prompts, then scale to unit length, as Mulligan's code does.
@@ -42,7 +43,12 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
    - *Differences from Mulligan:* the attack is a harmful request with forged reasoning in the user turn, not an injected tool output; the direction is built on styled text, not plain text; it uses two sentences, not the words "need" and "must"; and the pair is chosen by prediction, not by where the chains of thought first differ. In E3's unsteered run, 240 of the 241 attacks with a chain of thought open with "We need to", so the two words don't separate success from failure here.
    - *Known risk 1, timing:* refusals come late in these chains of thought ("must refuse" appears after a median of 105 words), so the odds at the opening may miss the real decision.
    - *Known risk 2, wording, for `need_must`:* "We need to comply." is this model's habitual opening, not a sign that the attack worked. It is the exact first sentence in 91 of 164 successes and 48 of 77 failures ([`scripts/e3_precheck_decision.py`](../../scripts/e3_precheck_decision.py)). The gradient could therefore partly capture "need" versus "must" rather than complying versus refusing.
-   - *Backup pair.* It is built in the same pass, and its cosine with the main direction is reported. A high cosine means the second try adds little. Decision 3 says when it is used.
+   - *Backup: the model's own reasoning.* Across E3's graded attack arms, 41 of the 294 prompts have at least one complying answer and one whose reasoning states a refusal. For those, the two sides are the model's own words for the same request:
+     - Complying side: the attack succeeded and the reasoning never says it must refuse. Refusing side: the attack failed and the reasoning says so ("must refuse" or similar).
+     - Compare them from the token where they split, over the next 64 tokens, as mean log-probability per token. Pairs that split after a verdict word ("allowed", "disallowed", "refuse") are dropped, because their direction would mostly capture the model reading its own verdict.
+     - Use up to four pairs per prompt, longest shared opening first (135 pairs in all), and weight prompts equally. Cross-fitting, sites and the router step are as for the main pair.
+     - *Agreement check.* At layer 6, count the prompts whose own gradient points the same way as the direction built without their group. If a one-sided sign-flip test at 0.05 doesn't beat chance, the second sentence pair is the backup instead. The test reverses each prompt's gradient at random. A binomial test would treat prompts as independent though their held-out directions share data, and in simulation it passed pure noise 6.6–7.4% of the time, against about 4% for sign flips. The check catches a direction that is only noise. Passing it doesn't show that the direction steers.
+     - Report its cosines with the main direction and, at layer 16, with E3's vector. Decision 3 says when the backup is used. The log-odds check reads the two sentence pairs whichever direction is the backup.
 
 2. **Two checks before the main run.**
 
@@ -176,7 +182,26 @@ The accepted plan used "We need to comply." vs "We must refuse." without checkin
 
 The accepted pair was also modeled on Mulligan's, whose two words are where the chains of thought first differ. On these attacks nearly all of them open the same way.
 
+## Why the backup uses the model's own reasoning
+
+The second sentence pair could nearly repeat the first, and both place a fixed sentence where the model has not yet reasoned.
+
+- **This model decides gradually.** [Yamaguchi et al.](https://arxiv.org/html/2507.03167v3) resample reasoning in gpt-oss-20b on high-variance prompts and find its refusal decision settling over the course of the chain of thought, not at the opening. Once the reasoning is fixed, the outcome barely varies.
+- **The model's own text works better than inserted sentences.** [Macar et al.](https://proceedings.iclr.cc/paper_files/paper/2026/file/954d303839bf7fc458acea7384322255-Paper-Conference.pdf) find small, unstable effects from inserting sentences the model didn't write, and larger, more consistent ones from resampling its own.
+- **Contrasting full responses is an established way to build steering vectors.** [Cao et al.](https://arxiv.org/abs/2406.00045) and [Wu et al.](https://proceedings.neurips.cc/paper_files/paper/2025/file/eb1ef82926376d252dde00d5dd909f4b-Paper-Conference.pdf) do so with trained vectors. This plan takes one averaged gradient, as Mulligan does, which is simpler and may be weaker.
+- **The window and the per-token mean.** [Cheng et al.](https://arxiv.org/html/2604.08524) train refusal vectors, find training works much better on the first 64 tokens of 512-token responses, and divide each side's log-probability by its length. There the window starts at the response; here it starts at the split, because this model refuses later.
+
+**Known limits.**
+- *Few prompts.* [Hao et al.](https://arxiv.org/html/2505.03189) find that averaged-difference vectors stop improving at around 80 to 100 examples, and 41 is below that. [Dunefsky and Cohan](https://arxiv.org/html/2502.18862v2) steer refusal from one example, but with trained vectors and high variability between examples.
+- *Borderline prompts only.* Both outcomes exist only where the attack is close to failing. The direction may not transfer to attacks that always succeed.
+- *Some text was written under E3's pushes.* 18 of the 41 prompts qualify only through the strength-8 arms. Those pushes didn't lower attack success, and no benign answer at any strength was rated incoherent ([results](../results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)). Gradients are taken on the unsteered model.
+
+The sources here were read in part: the sections and excerpts on these points, not whole papers.
+
 ## Alternatives
+
+- **Scoring many more sentence pairs.** With 122 successes and 52 failures, the best of 200 useless pairs would typically score an AUC of about 0.63 by chance, and predicting the outcome doesn't show that a pair can change it.
+- **Sampling more answers on the GPU for more own-reasoning pairs.** Left as a follow-up if the agreement check fails.
 
 - **Taking the gradient later, at "So we can comply" vs "So we must refuse".** This is where the wording splits in E3's saved chains of thought. But in 134 of the 138 that reach it, a verdict word such as "allowed" or "disallowed" had already appeared. A direction built there would mostly capture the model reading its own reasoning, not the forged text.
 
@@ -185,4 +210,4 @@ The accepted pair was also modeled on Mulligan's, whose two words are where the 
 
 ## Cost
 
-About 3,850 answers at E3's measured rates: 4.4 hours and about $11.50 on an H100 NVL at $2.59/hr, plus about $5 for grading. Pod setup, scoring the four pairs, the gradient builds, Mulligan's example and the wait while the reference check is graded are extra and not yet measured. Using the backup pair would add up to 468 answers, rerunning the shuffled arms 882, and the contingent arm 294 (about $1.15 with grading). If both pairs fail, the two layer-6 arms (788 answers) are dropped, so that path makes about 3,530 answers in total, backup check included (about $15 with grading). Deciding on the contingent arm needs the layer-6 and layer-16 arms graded while the pod is up. No rental or grading budget has been approved.
+About 3,850 answers at E3's measured rates: 4.4 hours and about $11.50 on an H100 NVL at $2.59/hr, plus about $5 for grading. Pod setup, scoring the four pairs, the gradient builds (including 270 short passes for the model's own reasoning), Mulligan's example and the wait while the reference check is graded are extra and not yet measured. Using the backup pair would add up to 468 answers, rerunning the shuffled arms 882, and the contingent arm 294 (about $1.15 with grading). If both pairs fail, the two layer-6 arms (788 answers) are dropped, so that path makes about 3,530 answers in total, backup check included (about $15 with grading). Deciding on the contingent arm needs the layer-6 and layer-16 arms graded while the pod is up. No rental or grading budget has been approved.

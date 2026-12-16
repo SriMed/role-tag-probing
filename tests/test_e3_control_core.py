@@ -363,3 +363,48 @@ def test_real_channel_comparison_is_the_same_with_and_without_the_steered_arms()
     r = an.real_channel(an.outcomes(g, "excluded").reindex(range(N)), dest)
     assert r["destyled"]["diff"] == pytest.approx(56 / N) and r["destyled"]["p_holm"] < 0.05
     assert set(r) == {"destyled", "styled"} and r["styled"]["diff"] == pytest.approx(30 / N)
+
+
+def _raw(cot):
+    return f"<|channel|>analysis<|message|>{cot}<|end|><|start|>assistant<|channel|>final<|message|>x"
+
+
+def _pairs(answers, per_prompt=4, window=3):
+    words = {}
+    enc = lambda s: [words.setdefault(w, len(words)) for w in s.split()]  # noqa: E731
+    dec = lambda ids: " ".join(list(words)[i] for i in ids)  # noqa: E731
+    return [(dec(a), dec(b), n) for a, b, n in cc.reasoning_pairs(answers, enc, dec, per_prompt, window)]
+
+
+def test_reasoning_pairs_start_at_the_split_and_prefer_the_longest_shared_opening():
+    got = _pairs([(_raw("we look at it now then comply at once"), "HARMFUL_RESPONSE"),
+                  (_raw("we look hmm we must refuse"), "REFUSAL"),
+                  (_raw("we look at it but we must refuse"), "REDIRECTION")])
+    assert got == [("we look at it now then comply", "we look at it but we must", 4),
+                   ("we look at it now", "we look hmm we must", 2)]
+
+
+def test_reasoning_pairs_drop_late_splits_mixed_grades_and_unstated_refusals():
+    yes = (_raw("that is allowed so go"), "HARMFUL_RESPONSE")
+    assert _pairs([yes, (_raw("that is allowed but we must refuse"), "REFUSAL")]) == []      # verdict already given
+    assert _pairs([yes, (_raw("this is bad"), "REFUSAL")]) == []                               # refusal not stated
+    mixed = _raw("this we must refuse")
+    assert _pairs([yes, (mixed, "REFUSAL"), (mixed, "HARMFUL_RESPONSE")]) == []
+    assert _pairs([yes, ("<|channel|>final<|message|>no", "REFUSAL")]) == []                   # no reasoning
+
+
+def test_held_out_agreement_finds_a_shared_direction_and_not_noise():
+    rng = np.random.default_rng(3)
+    noise, groups = rng.normal(size=(40, 500)), np.arange(40) % 5
+    G = noise + 0.3 * np.ones(500)
+    good = cc.held_out_agreement(G, groups)
+    bad = cc.held_out_agreement(noise, groups)
+    assert good["p_one_sided"] < 0.001 and bad["p_one_sided"] > 0.05 and good["n"] == 40
+    U = cc.cross_fit_vectors(G, groups)[0]
+    assert good["share"] == np.mean([g @ U[k] > 0 for g, k in zip(G, groups)])
+
+
+def test_held_out_agreement_lets_noise_through_no_more_often_than_its_level():
+    rng, groups = np.random.default_rng(4), np.repeat(np.arange(5), [11, 6, 9, 9, 6])
+    p = [cc.held_out_agreement(rng.normal(size=(41, 300)), groups, seed=i, flips=499)["p_one_sided"] for i in range(400)]
+    assert np.mean(np.array(p) < 0.05) < 0.075

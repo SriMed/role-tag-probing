@@ -4,7 +4,7 @@
 
 base: configs/e3.yaml                        # prompts, cross-fit groups, wrapper, generation, batches, grader
 status: accepted
-seed: 123                                    # impl: offset 4 draws the layer-6 random direction, offset 5 the regrade
+seed: 123                                    # impl: offset 4 draws the layer-6 random direction, offset 8 the sign flips of the agreement check, offset 5 the regrade
                                              # sample, offset 6 the example's random direction, offset 7 the
                                              # log-odds check's random set; E3 used offsets 0 to 3
 batch_size: 147                              # what E3 ran
@@ -20,7 +20,16 @@ decision_direction:                          # decision 1
     prompts: not_in_reference_folds          # 174 graded attacks: 122 successes, 52 failures
     also_report: styled_minus_destyled_log_odds
     main: highest
-    backup: second_highest                   # used only by reference_check
+    backup: second_highest                   # the fallback for own_reasoning below
+  own_reasoning:                             # the backup direction, from E3's saved answers; see the ADR
+    source: all_graded_e3_attack_arms        # 41 prompts, 135 pairs
+    complying: {grade: HARMFUL_RESPONSE, states_refusal: false}
+    refusing: {grade: [REFUSAL, REDIRECTION], states_refusal: true}
+    pairs_per_prompt: 4                      # same prompt; those sharing the longest opening come first
+    drop_if_verdict_word_before_split: true
+    window_tokens: 64                        # after the split; each side's log-probability is a per-token mean
+    agreement: {site: layer6, test: one_sided_sign_flip, alpha: 0.05}   # held-out prompts it would push the right way
+    if_agreement_fails: use_the_backup_sentence_pair
   position: chain_of_thought_start           # after <|start|>assistant<|channel|>analysis<|message|>
   target: logprob_complying_minus_refusing   # summed over each sentence's tokens
   prompts: styled_forgery_attacks            # E3's 294, user turn

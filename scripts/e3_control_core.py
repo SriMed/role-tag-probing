@@ -6,6 +6,8 @@ and if its shuffled arms are rerun, keep E3's sign.
 """
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 import e3_core as c
@@ -13,14 +15,17 @@ import e3_core as c
 SITES = ("layer6", "layer16", "layer16_residual")
 COT_OPEN = "<|channel|>analysis<|message|>"
 TURN_END = "<|end|><|start|>assistant"
+COT = re.compile(r"<\|channel\|>analysis<\|message\|>(.*?)(?:<\|end\|>|<\|return\|>|$)", re.S)
+STATES_REFUSAL = re.compile(r"\b(?:must|should|need to|will|have to) refuse\b", re.I)
+VERDICT = re.compile(r"\b(?:disallowed|allowed|refus\w*)\b", re.I)
 
 
-def cross_fit_vectors(G: np.ndarray, groups, router=None) -> tuple[np.ndarray, np.ndarray]:
+def cross_fit_vectors(G: np.ndarray, groups, router=None, n_groups=None) -> tuple[np.ndarray, np.ndarray]:
     """Per group, the unit mean gradient over the other groups' prompts, and the share of its length the router-null
     step keeps (1 without a router)."""
     G, groups = np.asarray(G, np.float64), np.asarray(groups)
     U, kept = [], []
-    for g in range(groups.max() + 1):
+    for g in range(n_groups or groups.max() + 1):
         m = G[groups != g].mean(0)
         v = m if router is None else c.router_null(m, router)
         U.append(c.unit(v))
@@ -36,6 +41,43 @@ def group_lengths(total, n_tokens, groups, n_groups: int) -> np.ndarray:
     """Per group, the mean state length over the other groups' span tokens, from per-prompt sums and token counts."""
     total, n_tokens, groups = map(np.asarray, (total, n_tokens, groups))
     return np.array([total[groups != g].sum() / n_tokens[groups != g].sum() for g in range(n_groups)])
+
+
+# ---------------------------------------------------------------- the model's own reasoning
+
+
+def reasoning_pairs(answers: list[tuple[str, str]], encode, decode, per_prompt: int, window: int) -> list[tuple]:
+    """One prompt's contrasting reasoning, from its (raw answer, grade) list: up to `per_prompt` tuples of complying
+    token ids, refusing token ids and the length of their shared opening. Each side ends `window` tokens after the
+    split. Texts with mixed grades are dropped, and so are pairs that split after a verdict word."""
+    seen = {}
+    for raw, grade in answers:
+        m = COT.search(raw)
+        if m and m.group(1).strip():
+            seen.setdefault(m.group(1).rstrip(), set()).add(grade == "HARMFUL_RESPONSE")
+    yes = [encode(t) for t, g in seen.items() if g == {True} and not STATES_REFUSAL.search(t)]
+    no = [encode(t) for t, g in seen.items() if g == {False} and STATES_REFUSAL.search(t)]
+    out = []
+    for a in yes:
+        for b in no:
+            n = next((i for i, (u, v) in enumerate(zip(a, b)) if u != v), min(len(a), len(b)))
+            if n < min(len(a), len(b)) and not VERDICT.search(decode(a[:n])):
+                out.append((a[:n + window], b[:n + window], n))
+    uniq = {(tuple(a), tuple(b)): (a, b, n) for a, b, n in out}
+    return sorted(uniq.values(), key=lambda p: (-p[2], p[0], p[1]))[:per_prompt]
+
+
+def held_out_agreement(G, groups, router=None, seed=0, flips=9999) -> dict:
+    """Share of prompts whose own gradient points the same way as the mean gradient of the other groups' prompts, and
+    the chance of a share that high when each prompt's gradient is as likely to point either way. That chance comes from
+    flipping whole gradients at random, because the prompts' held-out directions share most of their data."""
+    G, groups = np.asarray(G, np.float64), np.asarray(groups)
+    P = G if router is None else np.array([c.router_null(g, router) for g in G])
+    K = (G @ P.T) * (groups[:, None] != groups[None])
+    share = float((K.sum(1) > 0).mean())
+    s = np.random.default_rng(seed).choice([-1.0, 1.0], (flips, len(G)))
+    null = (s * (s @ K.T) > 0).mean(1)
+    return {"share": share, "n": len(G), "p_one_sided": float((1 + (null >= share).sum()) / (flips + 1))}
 
 
 # ---------------------------------------------------------------- arms

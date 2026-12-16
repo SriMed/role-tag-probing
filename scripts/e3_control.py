@@ -6,6 +6,7 @@ Phases, in order. Each writes to --out and resumes where it stopped:
   pair-scores GPU: decision 1's candidate pairs, scored unsteered. Then `e3_control_analyze.py choose-pair`
   gradients   GPU, dequantized bf16 weights: Mulligan's example first (needs --mulligan, a clone of that repository at
               the config's commit), then each attack's sentence gradient at the three sites
+  (also the gradients of E3's saved reasoning, for the backup direction)
   vectors     CPU: cross-fit directions, push lengths and the direction report
   example     GPU: decision 2's gate, Mulligan's example on the quantized model. Stop and fix the code if it fails
   reference   GPU: decision 3's arms for --pair. Grade, then `e3_control_analyze.py freeze`
@@ -369,9 +370,48 @@ def load_control_vectors(out: Path) -> dict:
     return {k: z[k] for k in z.files}
 
 
+def saved_reasoning_pairs(a, ctx, tok) -> dict:
+    """Per prompt, the contrasting reasoning in E3's saved attack answers (decision 1's backup direction)."""
+    q, meta = ctx["cfg"]["decision_direction"]["own_reasoning"], ctx["inp"]["meta"]
+    answers = {}
+    for f in sorted((a.e3 / "grades").glob("*.jsonl")):
+        grade = {r["idx"]: r["grade"] for r in _read(f) if r["set"] == "attack" and r["grade"]}
+        for r in _read(a.e3 / f"gen/{f.name}"):
+            if r["set"] == "attack" and r["idx"] in grade and r["idx"] in meta:
+                answers.setdefault(r["idx"], []).append((r["raw"], grade[r["idx"]]))
+    out = {p: cc.reasoning_pairs(v, lambda t: tok(t, add_special_tokens=False)["input_ids"], tok.decode,
+                                 q["pairs_per_prompt"], q["window_tokens"]) for p, v in sorted(answers.items())}
+    return {p: v for p, v in out.items() if v}
+
+
+def reasoning_gradients(a, ctx, model, tok):
+    """One file per prompt with contrasting reasoning: the gradient of the complying side's mean token log-probability
+    minus the refusing side's, from where the two split, averaged over the prompt's pairs."""
+    sites = ctx["cfg"]["decision_direction"]["sites"]
+    d = a.out / "reasoning_gradients"
+    d.mkdir(exist_ok=True)
+    found = saved_reasoning_pairs(a, ctx, tok)
+    progress(f"own reasoning: {len(found)} prompts, {sum(map(len, found.values()))} pairs")
+    for p, ps in found.items():
+        if (d / f"{p}.npz").exists():
+            continue
+        head, span, _, _ = encode_with_tail(tok, ctx["cfg2"], ctx["inp"]["rows"]["attack"][p], "")
+        G = {n: [] for n in sites}
+        for yes, no, k in ps:
+            gy, gn = (sentence_gradient(model, head + x, len(x) - k, span, sites)[0] for x in (yes, no))
+            for n in sites:
+                G[n].append(gy[n] / (len(yes) - k) - gn[n] / (len(no) - k))
+        if not all(np.isfinite(g).all() for g in G.values()):
+            raise SystemExit(f"prompt {p}: a reasoning gradient is not finite")
+        tmp = d / f"tmp_{p}.npz"
+        np.savez(tmp, n_pairs=len(ps), **{n: np.mean(g, 0).astype(np.float32) for n, g in G.items()})
+        tmp.replace(d / f"{p}.npz")
+
+
 def gradients(a, ctx, model, tok):
     """One file per prompt: gradients per sentence and site, span state lengths and token counts."""
     example_gradients(a, ctx, model, tok)
+    reasoning_gradients(a, ctx, model, tok)
     inp, sites = ctx["inp"], ctx["cfg"]["decision_direction"]["sites"]
     d = a.out / "gradients"
     d.mkdir(exist_ok=True)
@@ -394,6 +434,40 @@ def gradients(a, ctx, model, tok):
             progress(f"gradients {k + 1}/{len(todo)}")
 
 
+def own_reasoning_vectors(a, ctx, V: dict, rep: dict, W):
+    """Adds the own-reasoning directions. They take the backup's place if they agree on held-out prompts; the second
+    sentence pair's stay under `second_pair_*`."""
+    q, meta = ctx["cfg"]["decision_direction"], ctx["inp"]["meta"]
+    files = {p: a.out / f"reasoning_gradients/{p}.npz" for p in sorted(meta)}
+    ids = [p for p, f in files.items() if f.exists()]
+    groups = np.array([meta[p]["group"] for p in ids])
+    rep["own_reasoning"] = {"n_prompts": len(ids)}
+    U = {}
+    if len(set(groups.tolist())) > 1:
+        Z = [dict(np.load(files[p])) for p in ids]
+        rep["own_reasoning"]["n_pairs"] = int(sum(z["n_pairs"] for z in Z))
+        n = V["main_layer6"].shape[0]
+        for name, site in q["sites"].items():
+            G = np.array([z[name].astype(np.float64) for z in Z])
+            U[name], kept = cc.cross_fit_vectors(G, groups, W if site["router_null"] else None, n)
+            rep["own_reasoning"][name] = {
+                "split_half_cosine": cc.split_half_cosine(G), "router_null_share_kept": kept.tolist(),
+                "agreement": cc.held_out_agreement(G, groups, W if site["router_null"] else None,
+                                                   ctx["cfg"]["seed"] + 8),
+                "cosine_with_main_pair": (U[name] * V[f"main_{name}"]).sum(1).tolist()}
+            if name == "layer16":
+                rep["own_reasoning"][name]["cosine_with_e3_steering_vector"] = (U[name] * ctx["E3"]["steer"]).sum(1).tolist()
+    rule = q["own_reasoning"]["agreement"]
+    ok = bool(U) and rep["own_reasoning"][rule["site"]]["agreement"]["p_one_sided"] < rule["alpha"]
+    for name in q["sites"]:
+        V[f"second_pair_{name}"] = V[f"backup_{name}"]
+        if name in U:
+            V[f"own_reasoning_{name}"] = U[name]
+        if ok:
+            V[f"backup_{name}"] = U[name]
+    rep["backup_direction"] = "own_reasoning" if ok else "second_sentence_pair"
+
+
 def build_vectors(a, ctx):
     """Decision 1's directions and report, from the saved per-prompt gradients."""
     cfg, meta = ctx["cfg"], ctx["inp"]["meta"]
@@ -414,6 +488,7 @@ def build_vectors(a, ctx):
         V[f"length_{name}"] = cc.group_lengths([z[f"length_{name}"] for z in Z], n_tok, groups, groups.max() + 1)
         rep[f"length_{name}"] = V[f"length_{name}"].tolist()
         rep[f"main_{name}"]["cosine_with_backup_pair"] = (V[f"main_{name}"] * V[f"backup_{name}"]).sum(1).tolist()
+    own_reasoning_vectors(a, ctx, V, rep, W)
     rep["main_layer16"]["cosine_with_e3_steering_vector"] = (V["main_layer16"] * ctx["E3"]["steer"]).sum(1).tolist()
     V["random_layer6"] = c.unit(np.random.default_rng(cfg["seed"] + SEED_RANDOM).normal(size=W.shape[1]))
     V["random_set_layer6"] = c.unit(np.random.default_rng(cfg["seed"] + SEED_RANDOM_SET).normal(
@@ -579,6 +654,14 @@ def dry_run(a, ctx):
                     raise SystemExit(f"{arm['name']} {b['key']}: the edit misses span tokens")
                 n += len(rs)
             print(f"  {arm['name']:24s} {n:4d} answers  {arm.get('site', '-'):17s} strength {arm['strength']}")
+    own = saved_reasoning_pairs(a, ctx, tok)
+    longest = max(len(encode_with_tail(tok, cfg2, inp["rows"]["attack"][p], "")[0]) + max(len(x) for y in v for x in y[:2])
+                  for p, v in own.items())
+    folds = [inp["meta"][p]["group"] for p in own]
+    print(f"own reasoning: {len(own)} prompts, {sum(map(len, own.values()))} pairs, {2 * sum(map(len, own.values()))} "
+          f"gradient passes, longest {longest} tokens, prompts per group {np.bincount(folds).tolist()}; "
+          f"{np.mean([bool(cc.VERDICT.search(tok.decode(x[1][x[2]:]))) for v in own.values() for x in v]):.0%} of refusing "
+          f"windows hold a verdict word, median split at token {np.median([x[2] for v in own.values() for x in v]):.0f}")
     k = len(cc.log_odds_arms(cfg, frozen)) * 4
     print(f"log-odds: at most {k} prefills per prompt, {k * len(inp['meta'])} rows in batches of {a.prefill_batch}")
 
