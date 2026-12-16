@@ -172,7 +172,7 @@ LEACE is linear, so the MLP probe is still needed.
 
 **E3: causal steering (second priority)**
 
-The full specification (edit site, tokens, cross-fitting, strengths, controls, gate, analysis and cost) is [ADR 0005](decisions/0005-e3-specification.md), accepted 2026-12-13. The steps below are the outline; where they differ, the ADR governs.
+The full specification (edit site, tokens, cross-fitting, strengths, controls, gate, analysis and cost) is [ADR 0005](decisions/0005-e3-specification.md), accepted 2026-12-13. The steps below are the outline; where they differ, the ADR governs. *Outcome, 2026-12-16:* the target check passed and no strength lowered attack success more than its control, which favors H1 at layer 16 ([results](results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)).
 
 1. Steer forged-CoT tokens along the difference of means between user-tagged and think-tagged conflict text, at increasing strength, after projecting out the style direction (styled minus destyled forgeries) and the perceived-role directions. Steer with this raw difference of means: a [probing guide](https://mneuronico.com/probing-guide/) finds it steers better than directions tuned for reading. Measure strength in multiples of the natural gap, the average user-vs-think difference along this vector, so strength 1 adds what the tag normally adds.
 2. Verify the residual tag signal rises downstream. If it does not, stop and mark the result unresolved.

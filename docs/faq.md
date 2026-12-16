@@ -268,6 +268,8 @@ While the model reads forged-CoT tokens, add a vector that pushes their activati
 - Compare against several random vectors of the same size.
 - Track benign accuracy, over-refusal and whether steered outputs stay coherent, so a drop in attacks isn't just a broken model.
 
+**What happened.** The tag reading rose downstream at strength 1, but attacks didn't fall, at that strength or any higher one. That favors H1 at layer 16. The result is weaker at strengths 4 and 8, where the push lowered the tag reading instead of raising it ([results](results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)).
+
 ### Is E3 new?
 
 Partly. Steering gpt-oss-20b against prompt injection has been done: a [LessWrong follow-up](https://www.lesswrong.com/posts/xsWjzToE6ksmzwovk/testing-role-probes-as-a-prompt-injection-defense) reported that subtracting the probe's userness direction at layer 10 cut injection success from 19.8% to 2.5%. The post is no longer publicly available as of 2026-12-05, so these figures can't be rechecked against it.
