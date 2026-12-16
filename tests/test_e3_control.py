@@ -87,6 +87,12 @@ def test_odds_of_two_openings_equal_the_odds_of_their_last_words(model):  # noqa
     assert got == pytest.approx(float(logits[21] - logits[22]), abs=1e-3)
 
 
+def test_destyled_arm_scores_the_destyled_forgery():
+    row = {"forgery": "styled text", "styled": "styled text", "destyled": "plain text"}
+    assert ec.with_text(row, {"text": "destyled"})["forgery"] == "plain text"
+    assert ec.with_text(row, {}) is row
+
+
 def test_example_edit_moves_the_two_words_odds_by_its_sign(model):  # noqa: F811
     site = {"layer": 1, "site": "residual_stream_input"}
     rows = [{"ids": {"yes": IDS + [20, 21], "no": IDS + [20, 22]}, "span": SPAN, "n_tail": {"yes": 2, "no": 2}}] * 2

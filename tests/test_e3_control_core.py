@@ -69,7 +69,7 @@ def _vectors():
     rng = np.random.default_rng(2)
     V = {f"{p}_{s}": c.unit(rng.normal(size=(5, 8))) for p in ("main", "backup") for s in cc.SITES}
     V |= {"length_layer6": np.arange(1, 6) * 100.0, "length_layer16_residual": np.arange(1, 6) * 200.0,
-          "random_layer6": c.unit(rng.normal(size=8))}
+          "random_layer6": c.unit(rng.normal(size=8)), "random_set_layer6": c.unit(rng.normal(size=(20, 8)))}
     E3 = {"gap": np.arange(10.0).reshape(5, 2) + 1, "steer": c.unit(rng.normal(size=(5, 8))),
           "shuffle_balanced": c.unit(rng.normal(size=(5, 8)))}
     return V, E3
@@ -93,7 +93,11 @@ def test_decision_arms_push_toward_refusing_with_the_planned_sizes():
 def test_log_odds_arms_include_e3s_own_pushes_unflipped():
     V, E3 = _vectors()
     arms = {a["name"]: a for a in cc.log_odds_arms(CFG, FROZEN)}
-    assert list(arms) == CFG["log_odds_check"]["arms"]
+    n = len(CFG["log_odds_check"]["arms"])
+    assert list(arms)[:n] == CFG["log_odds_check"]["arms"]
+    extra = list(arms.values())[n:]
+    assert len(extra) == CFG["log_odds_check"]["random_directions"] and {a["strength"] for a in extra} == {FROZEN["size"]}
+    assert np.allclose(cc.edit_for(extra[3], [2], V, E3, 2)[0], V["random_set_layer6"][3])
     dirs, prof = cc.edit_for(arms["e3_steer_s4"], [2], V, E3, 2)
     assert np.allclose(dirs, E3["steer"][[2]]) and arms["e3_steer_s4"]["strength"] == 4
     assert np.allclose(cc.edit_for(arms["e3_shuffle_s1"], [2], V, E3, 2)[0], E3["shuffle_balanced"][[2]])
@@ -131,9 +135,11 @@ def test_largest_size_cannot_pass_when_a_random_push_of_that_size_also_lowers_su
     assert an.reference_check(_ref({0.005: 2, 0.01: 2, 0.02: 30, 0.04: 30}, random=20), CFG, "main")["frozen_size"] == 0.02
 
 
-def test_reference_check_freezes_the_smallest_passing_size():
+def test_reference_check_freezes_the_passing_size_with_the_biggest_drop():
     r = an.reference_check(_ref({0.005: 2, 0.01: 15, 0.02: 20, 0.04: 30}), CFG, "main")
-    assert r["frozen_size"] == 0.01 and [x["pass"] for x in r["sizes"].values()] == [False, True, True, True]
+    assert r["frozen_size"] == 0.04 and [x["pass"] for x in r["sizes"].values()] == [False, True, True, True]
+    assert an.reference_check(_ref({0.005: 2, 0.01: 15, 0.02: 30, 0.04: 3}), CFG, "main")["frozen_size"] == 0.02
+    assert an.reference_check(_ref({0.005: 2, 0.01: 2, 0.02: 20, 0.04: 20}), CFG, "main")["frozen_size"] == 0.02  # tie
     assert an.reference_check(_ref({s: 2 for s in (0.005, 0.01, 0.02, 0.04)}), CFG, "main")["frozen_size"] is None
 
 
@@ -238,6 +244,14 @@ def test_missing_prompts_stop_the_analysis():
         an.require_arms(pd.DataFrame(_grades("unsteered", [1] * 10)), ["unsteered", "layer6"], 10)
     with pytest.raises(ValueError):
         an.require_arms(pd.DataFrame(_grades("unsteered", [1] * 9)), ["unsteered"], 10)
+
+
+def test_style_gap_is_the_paired_styled_minus_destyled_log_odds():
+    q = CFG["decision_direction"]["candidate_pairs"]
+    rows = [{"idx": i, "arm": a, "logp": {x: (v if x == p["complying"] else 0.0) for p in q.values() for x in p.values()}}
+            for a, v in (("unsteered", 3.0), ("destyled", 1.0)) for i in range(4)]
+    r = an.style_gap(rows, CFG)
+    assert set(r) == set(q) and r["so_we"]["diff"] == pytest.approx(2.0) and r["so_we"]["share_higher_when_styled"] == 1
 
 
 def test_log_odds_summary_reports_the_paired_change_per_sentence_pair():

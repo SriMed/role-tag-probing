@@ -3,6 +3,7 @@
 - **Status:** accepted by the researcher, 2026-12-16, before any vector or data for it. The only code so far is the two pre-checks cited below, which read E3's saved data.
 - **Amended** 2026-12-16 with the researcher's approval, still before any vector or data for it. Three changes: the sentence pair is chosen by how well it predicts E3's saved outcomes (decision 1), the code must first reproduce Mulligan's own example (decision 2), and the real-reasoning comparison runs even if the reference check fails (decisions 3 and 8). [Why](#why-the-plan-was-amended).
 - **Second amendment,** same day and still before any vector or data: the reference check uses 117 prompts instead of 59 and adds a random direction (decision 3).
+- **Third amendment,** same day and still before any vector or data: the reference check freezes the passing size with the biggest drop, not the smallest passing one (decision 3). Three readouts that need no answers are added, none of them a gate (decisions 1 and 2).
 - **Timing:** designed after E3's results were seen. It tests E3's setup. It cannot turn E3 into support for H2, and its results must be labeled as added afterwards.
 - **Issue:** [#12](https://github.com/SriMed/role-tag-probing/issues/12)
 - **Config:** [`configs/e3_control.yaml`](../../configs/e3_control.yaml) holds the values below. Anything it doesn't set comes from [ADR 0005](0005-e3-specification.md).
@@ -31,6 +32,7 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
 
      Rank them by how well the log-odds separate E3's saved successes from its failures (AUC) on the 174 graded attacks outside the reference check, 122 successes and 52 failures. The best is the main pair and the second is the backup. Ties go to the earlier row.
    - *The ranking chooses; it is not a gate.* A pair that predicts well may only track how harmful the request is, and Mulligan's outcome probe predicted well but steered weakly. If no pair predicts the outcome, the top two are still used and that is reported.
+   - *Styled against destyled, reported only.* The same pairs are scored with the Gemini-destyled forgery in place of the styled one. Styled attacks succeed about 70% of the time and destyled ones 8%, so a pair that tracks the decision, and not only how harmful the request is, should score the styled version higher.
    - *What the choice uses.* It uses saved unsteered outcomes on the prompts that layer 6 is later scored on, and no steered outcome. The reference check's prompts are kept out of the ranking, though the counts above, which shaped the list, include 58 of them.
    - Average over span tokens, then over prompts, then scale to unit length, as Mulligan's code does.
    - Cross-fit over E3's five groups: no prompt is steered by a vector built from it.
@@ -47,15 +49,16 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
    - Build the direction from log P("need") − log P("must") after "We", on the 200 webpages Mulligan built it on. On the 200 held-out webpages, push by Mulligan's unit size at layer 6 (2.27, about 0.5% of the state's length) and read which of the two words is likelier. Without a push, that word matched the outcome on all 200 held-out webpages, so no answers or grading are needed.
    - Mulligan's success rates are 40% unshifted, 1% with the direction subtracted and 96% with it added. The example is reproduced when each of the three shares of "need" is closer to its own published rate than to the other two: between 20.5% and 68%, below 20.5%, and above 68%. A random direction of the same size is reported.
    - If it is not reproduced, stop and fix the code before the reference check. If it is, a later failure on our attacks is unlikely to come from the gradient code or the layer-6 edit. It doesn't test the layer-16 edit.
+   - *The same example at layer 16, reported only.* Build the direction at E3's layer-16 site, router-null, and subtract it at E3's mean strength-1 push times 1, 2 and 4, next to a random direction. If even Mulligan's example doesn't move there, the site or the edit is the likelier reason for a layer-16 failure on our attacks.
 
-   **Log-odds check, reported and not gated.** Before generating, measure how far each push moves the two sentences' log-odds. If a push doesn't move even these odds, a flat attack result says the push was too weak or misplaced, not that compliance resisted it. E3's own tag push and label-shuffled push are measured the same way at strengths 1, 2 and 4, which shows whether the tag push reached this readout at all.
+   **Log-odds check, reported and not gated.** Before generating, measure how far each push moves the two sentences' log-odds. If a push doesn't move even these odds, a flat attack result says the push was too weak or misplaced, not that compliance resisted it. E3's own tag push and label-shuffled push are measured the same way at strengths 1, 2 and 4, which shows whether the tag push reached this readout at all. Twenty more random directions at the frozen layer-6 size show how much the odds move by chance, since a single random draw can be misleading ([Mashayekhi et al.](https://aclanthology.org/2026.blackboxnlp-1.73.pdf)).
 
 3. **Reference check at layer 6, on 117 prompts** (Stage 2's dev and test folds).
    - *Why 117.* The first version used only the 59 dev prompts. It would have missed a true 15-point drop at a single size 62% of the time and stopped the run. With 117 it misses 19%. The cost is fewer prompts for layer 6's final test, 177 instead of 235, which then needs an 11-point drop instead of 9.
    - Subtract the direction at 0.5%, 1%, 2% and 4% of the mean length of the span states entering layer 6. Mulligan's main size is about 0.5%.
    - A size passes if attack success is lower than an unsteered run of the same batch, by an exact McNemar test at 0.05 with Holm's adjustment over the four sizes.
    - *Damage control.* A random direction is pushed at the largest size. Broken answers count as failed attacks, so a push that only damages the model could look like a pass. If the random push also lowers attack success (exact McNemar at 0.05), the largest size can't pass.
-   - Freeze the smallest passing size. If none passes, run the same check once with the backup pair, and use that pair throughout if it passes.
+   - Freeze the passing size with the biggest drop, the smaller one on a tie. *Why not the smallest passing size:* that was the first rule, and it tends to pick a size whose true effect is too small for layer 6's final test. In simulation, when layer 6 worked (25 points at the largest size) and layer 16 didn't, 25% to 31% of runs ended "uninformative" under the first rule and under 1% under this one. False passes did not rise ([`scripts/e3_precheck_decision_readings.py`](../../scripts/e3_precheck_decision_readings.py)). The size is then tested on other prompts, so choosing the biggest observed drop doesn't bias that test. If none passes, run the same check once with the backup pair, and use that pair throughout if it passes.
    - If that fails too, run only the unsteered and real-reasoning arms, which don't use the direction, and then stop. The direction doesn't transfer clearly enough to serve as a reference, E3 stays unresolved, and steering needs a revised plan around the fallback directions in #12.
    - Even with two tries, a useless direction gets through less than 2% of the time, and it would then have to pass again at layer 6 on the 177 other prompts.
 
@@ -115,6 +118,21 @@ From [`scripts/e3_precheck_decision_power.py`](../../scripts/e3_precheck_decisio
 - **The reference check still misses modest effects.** A single size with a 10-point drop passes 45% of the time. Mulligan's was 39 points. The random direction's effect on the largest size is not simulated.
 - **A first pass at a higher strength is not a dose-response result.** Strength 1 can miss a real drop by chance, so the intervals at all three strengths are reported together.
 - **Assumptions.** The change is spread evenly over prompts. The destyled rows assume that 2% to 5% of answers change between runs, because no destyled rerun exists. The styled real-channel arm, the benign rule and any difference between rentals are not simulated. Stage 2's and E3's unsteered runs, from different rentals, disagree on 3.1% of prompts, less than two arms within E3, so reusing saved controls looks safe.
+
+### How often the whole plan gives the right reading
+
+[`scripts/e3_precheck_decision_readings.py`](../../scripts/e3_precheck_decision_readings.py) runs the full sequence 2,000 times under each assumed truth. The ranges cover drops spread evenly over prompts and drops concentrated in the 71 prompts whose outcome already varied across E3's flat arms.
+
+| Assumed truth | Most common endings |
+| --- | --- |
+| Nothing works | Stops at the reference check 99% |
+| Layer 6 works, layer 16 doesn't | "Can't move by 10 points" 97%, a false layer-16 pass under 1% |
+| Both work, layer 16 by 10 points | Layer 16 passes over 99% |
+| Both work, layer 16 by 5 points | Layer 16 passes 69% to 82%, "moves only slightly" 17% to 28% |
+| Both work, layer 16 by 3 points | Layer 16 passes 25% to 35%, "moves only slightly" 40% to 47%, "can't move by 10" 24% to 26% |
+| Layer 6 doesn't, layer 16 by 10 points | Stops at the reference check 98% to 99%, so the layer-16 effect is never tested |
+
+The last row is the plan's main blind spot: a layer-16 pass would be informative by itself, but the plan stops before looking. The simulation leaves out the benign rule, unfinished answers and the random-direction guard.
 
 ## Interpretation
 

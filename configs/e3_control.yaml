@@ -5,7 +5,8 @@
 base: configs/e3.yaml                        # prompts, cross-fit groups, wrapper, generation, batches, grader
 status: accepted
 seed: 123                                    # impl: offset 4 draws the layer-6 random direction, offset 5 the regrade
-                                             # sample, offset 6 the example's random direction; E3 used offsets 0 to 3
+                                             # sample, offset 6 the example's random direction, offset 7 the
+                                             # log-odds check's random set; E3 used offsets 0 to 3
 batch_size: 147                              # what E3 ran
 
 decision_direction:                          # decision 1
@@ -17,6 +18,7 @@ decision_direction:                          # decision 1
   choose_pair:                               # chooses, never a gate
     score: auc_of_log_odds_for_saved_e3_unsteered_success
     prompts: not_in_reference_folds          # 174 graded attacks: 122 successes, 52 failures
+    also_report: styled_minus_destyled_log_odds
     main: highest
     backup: second_highest                   # used only by reference_check
   position: chain_of_thought_start           # after <|start|>assistant<|channel|>analysis<|message|>
@@ -50,6 +52,7 @@ mulligan_example:                            # decision 2; a gate on the code, b
   published: {unshifted: 0.40, subtracted: 0.01, added: 0.96}
   rule: each_share_nearest_its_own_published_rate
   if_not_reproduced: stop_and_fix_the_code
+  layer16_strengths: [1, 2, 4]               # E3's edit and mean push on this example; reported, never a gate
 
 log_odds_check:                              # decision 2; reported, never a gate
   prompts: attacks
@@ -57,13 +60,14 @@ log_odds_check:                              # decision 2; reported, never a gat
   arms: [unsteered, layer6, layer6_random, layer16_s1, layer16_s2, layer16_s4,
          layer16_residual,
          e3_steer_s1, e3_steer_s2, e3_steer_s4, e3_shuffle_s1, e3_shuffle_s2, e3_shuffle_s4]
+  random_directions: 20                      # at the frozen layer-6 size, as a noise reference
 
 reference_check:                             # decision 3
   folds: [dev, test]                         # Stage 2 folds: 117 attacks in one batch, with their own unsteered run
   sizes: [0.005, 0.01, 0.02, 0.04]           # share of the mean length of forged-span states entering layer 6
   rule: {test: exact_mcnemar_vs_unsteered, adjust: holm_over_sizes, alpha: 0.05, direction: lower}
   random_direction: {size: largest, blocks_largest_size_if: lower_than_unsteered_at_0.05}   # guards against damage
-  freeze: smallest_passing_size
+  freeze: passing_size_with_the_biggest_drop # ties go to the smaller size
   if_none: try_backup_pair_once              # same sizes and rule
   if_backup_fails: run_unsteered_and_real_channel_arms_then_stop
 

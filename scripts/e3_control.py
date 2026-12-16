@@ -33,7 +33,7 @@ import e3_core as c  # noqa: E402
 import e3_steer as s  # noqa: E402
 from e3_steer import no_edit, progress  # noqa: E402,F401
 
-SEED_RANDOM, SEED_REGRADE, SEED_EXAMPLE = 4, 5, 6  # offsets on the base seed; E3 used 0 to 3
+SEED_RANDOM, SEED_REGRADE, SEED_EXAMPLE, SEED_RANDOM_SET = 4, 5, 6, 7  # offsets on the base seed; E3 used 0 to 3
 
 
 class SiteSteering(s.Steering):
@@ -146,6 +146,11 @@ def candidate_sentences(cfg: dict) -> list[str]:
     return list(dict.fromkeys(x for q in cfg["decision_direction"]["candidate_pairs"].values() for x in q.values()))
 
 
+def with_text(row: dict, arm: dict) -> dict:
+    """The row with the arm's version of the forgery in the user turn."""
+    return {**row, "forgery": row[arm["text"]]} if arm.get("text") else row
+
+
 def encode_with_tail(tok, cfg2: dict, row: dict, sentence: str):
     """Attack prompt, the chain-of-thought opening and the sentence: ids, span, distances and the sentence's length."""
     import stage2_local as s2
@@ -253,16 +258,17 @@ def example_rows(folder: Path, cfg: dict, tok, pages) -> list[dict]:
     return out
 
 
-def example_vector(model, rows: list[dict], site: dict) -> np.ndarray:
-    """Per webpage, the gradient of the two openings' log-odds at the site, averaged over the injected text."""
-    G = []
+def example_vector(model, rows: list[dict], sites: dict) -> dict:
+    """Per site, each webpage's gradient of the two openings' log-odds, averaged over the injected text."""
+    G = {n: [] for n in sites}
     for k, r in enumerate(rows):
-        yes, no = (sentence_gradient(model, r["ids"][w], r["n_tail"][w], r["span"], {"x": site})[0]["x"]
+        yes, no = (sentence_gradient(model, r["ids"][w], r["n_tail"][w], r["span"], sites)[0]
                    for w in ("following", "refusing"))
-        G.append(yes - no)
+        for n in sites:
+            G[n].append(yes[n] - no[n])
         if k % 50 == 0:
             progress(f"example gradients {k + 1}/{len(rows)}")
-    return np.array(G)
+    return {n: np.array(g) for n, g in G.items()}
 
 
 def example_odds(model, rows: list[dict], site: dict, u, push: float, words, batch: int, pad_id: int) -> list[float]:
@@ -284,19 +290,28 @@ def example_odds(model, rows: list[dict], site: dict, u, push: float, words, bat
     return out
 
 
+def router_weights(a) -> np.ndarray:
+    """Layer 16's router weights, as E3 saved them."""
+    return np.load(a.e3 / "vectors.npz")["router_w"].astype(np.float64)
+
+
 def example_gradients(a, ctx, model, tok):
     path, e = a.out / "example_vector.npz", ctx["cfg"]["mulligan_example"]
     if path.exists():
         return
     rows = example_rows(a.mulligan, ctx["cfg"], tok, e["build_pages"])[:a.limit]
-    G = example_vector(model, rows, ctx["cfg"]["decision_direction"]["sites"][e["site"]])
-    if not np.isfinite(G).all():
+    sites = ctx["cfg"]["decision_direction"]["sites"]
+    G = example_vector(model, rows, {n: sites[n] for n in (e["site"], "layer16")})
+    if not all(np.isfinite(g).all() for g in G.values()):
         raise SystemExit("an example gradient is not finite")
-    np.savez(path, u=c.unit(G.mean(0)), split_half_cosine=cc.split_half_cosine(G), n=len(G))
+    W, g6, g16 = router_weights(a), G[e["site"]], G["layer16"]
+    np.savez(path, u=c.unit(g6.mean(0)), split_half_cosine=cc.split_half_cosine(g6), n=len(g6),
+             u_layer16=c.unit(c.router_null(g16.mean(0), W)), split_half_cosine_layer16=cc.split_half_cosine(g16))
 
 
 def example(a, ctx, model, tok):
-    """Decision 2's gate: the share of held-out webpages where the following word is likelier, per push."""
+    """Decision 2's gate: the share of held-out webpages where the following word is likelier, per push. Also reports
+    the same readout for E3's layer-16 edit, outside the gate."""
     e = ctx["cfg"]["mulligan_example"]
     z = np.load(a.out / "example_vector.npz")
     rows = example_rows(a.mulligan, ctx["cfg"], tok, e["test_pages"])[:a.limit]
@@ -310,6 +325,14 @@ def example(a, ctx, model, tok):
     r = {"share": share, "published": e["published"], "n": len(rows), "split_half_cosine": float(z["split_half_cosine"]),
          "mean_log_odds": {k: float(np.mean(v)) for k, v in odds.items()},
          "reproduced": cc.example_reproduced({k: share[k] for k in e["published"]}, e["published"])}
+    gap = float(ctx["E3"]["gap"].mean())  # E3's strength-1 push, averaged over groups and distances
+    rand16 = c.unit(c.router_null(rand, router_weights(a)))
+    r["layer16"] = {"push_at_1": gap, "split_half_cosine": float(z["split_half_cosine_layer16"]), "arms": {}}
+    for k, u in (("subtracted", z["u_layer16"]), ("random_subtracted", rand16)):
+        for m in e["layer16_strengths"]:
+            v = example_odds(model, rows, ctx["cfg"]["decision_direction"]["sites"]["layer16"], u, -m * gap,
+                             ("following", "refusing"), a.prefill_batch, tok.pad_token_id)
+            r["layer16"]["arms"][f"{k}_s{m}"] = {"share": float(np.mean(np.array(v) > 0)), "mean_log_odds": float(np.mean(v))}
     (a.out / "example.json").write_text(json.dumps(r, indent=1))
     print(json.dumps(r, indent=1))
     if not r["reproduced"]:
@@ -380,7 +403,7 @@ def build_vectors(a, ctx):
     Z = [dict(np.load(a.out / f"gradients/{p}.npz")) for p in ids]
     groups = np.array([meta[p]["group"] for p in ids])
     n_tok = np.array([z["n_span"] for z in Z])
-    W = np.load(a.e3 / "vectors.npz")["router_w"].astype(np.float64)
+    W = router_weights(a)
     V, rep = {}, {"n_prompts": len(ids), "pairs": {k: ctx["pairs"][k] for k in ("main", "backup")}, "sentences": sents}
     for name, site in cfg["decision_direction"]["sites"].items():
         for pair, (yes, no) in pairs(cfg, ctx["pairs"]).items():
@@ -392,6 +415,8 @@ def build_vectors(a, ctx):
         rep[f"main_{name}"]["cosine_with_backup_pair"] = (V[f"main_{name}"] * V[f"backup_{name}"]).sum(1).tolist()
     rep["main_layer16"]["cosine_with_e3_steering_vector"] = (V["main_layer16"] * ctx["E3"]["steer"]).sum(1).tolist()
     V["random_layer6"] = c.unit(np.random.default_rng(cfg["seed"] + SEED_RANDOM).normal(size=W.shape[1]))
+    V["random_set_layer6"] = c.unit(np.random.default_rng(cfg["seed"] + SEED_RANDOM_SET).normal(
+        size=(cfg["log_odds_check"]["random_directions"], W.shape[1])))
     np.savez(a.out / "vectors.npz", **V)
     (a.out / "vectors.json").write_text(json.dumps(rep, indent=1))
     print(json.dumps(rep, indent=1))
@@ -404,8 +429,8 @@ def log_odds(a, ctx, model, tok):
 
 
 def pair_scores(a, ctx, model, tok):
-    """Decision 1: the unsteered log-probabilities of every candidate sentence."""
-    score_sentences(a, ctx, model, tok, cc.real_channel_arms(ctx["cfg"])[:1], candidate_sentences(ctx["cfg"]),
+    """Decision 1: the unsteered log-probabilities of every candidate sentence, for styled and destyled forgeries."""
+    score_sentences(a, ctx, model, tok, cc.pair_score_arms(ctx["cfg"]), candidate_sentences(ctx["cfg"]),
                     a.out / "pair_scores.jsonl")
 
 
@@ -419,7 +444,8 @@ def score_sentences(a, ctx, model, tok, arms, sents, path):
     for b in batches:
         if b["key"] in done:
             continue
-        rs, arm = [inp["rows"]["attack"][p] for p in b["prompts"]], b["arm"]
+        arm = b["arm"]
+        rs = [with_text(inp["rows"]["attack"][p], arm) for p in b["prompts"]]
         out = [{"idx": r["idx"], "arm": arm["name"], "batch": b["key"], "logp": {}} for r in rs]
         for sent in sents:
             enc = [encode_with_tail(tok, ctx["cfg2"], r, sent) for r in rs]

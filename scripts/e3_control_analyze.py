@@ -79,9 +79,23 @@ def choose_pair(rows: list[dict], success: pd.Series, meta: pd.DataFrame, cfg: d
     return {"main": order[0], "backup": order[1], "auc": auc, "n_success": int(hit.sum()), "n_failure": int((~hit).sum())}
 
 
+def style_gap(rows: list[dict], cfg: dict) -> dict:
+    """Decision 1, report only: per candidate pair, the paired change in log-odds from the destyled forgery to the
+    styled one. Styled attacks succeed far more often, so a pair that tracks the decision should score them higher."""
+    out = {}
+    for name, q in cfg["decision_direction"]["candidate_pairs"].items():
+        T = pd.DataFrame([{"idx": r["idx"], "arm": r["arm"], "v": r["logp"][q["complying"]] - r["logp"][q["refusing"]]}
+                          for r in rows]).pivot(index="idx", columns="arm", values="v")
+        if T.isna().any().any():
+            raise ValueError("an arm is missing prompts")
+        out[name] = {**_paired_mean(T[["unsteered"]].to_numpy(), T[["destyled"]].to_numpy()),
+                     "share_higher_when_styled": float((T["unsteered"] > T["destyled"]).mean())}
+    return out
+
+
 def reference_check(grades: pd.DataFrame, cfg: dict, pair: str) -> dict:
-    """Decision 3: which sizes lower attack success on the reference prompts, and the smallest of them. The
-    largest can't pass if a random push of that size also lowers it."""
+    """Decision 3: which sizes lower attack success on the reference prompts, and the one with the biggest
+    drop (ties go to the smaller). The largest can't pass if a random push of that size also lowers it."""
     r = cfg["reference_check"]
     arms = [f"ref_{pair}_{s}" for s in r["sizes"]]
     T = outcomes(grades, "excluded")
@@ -92,8 +106,8 @@ def reference_check(grades: pd.DataFrame, cfg: dict, pair: str) -> dict:
     res[r["sizes"].index(top)]["lower"] &= not rand["lower"]
     sizes = {str(s): {**m, "asr": float(T[a].mean()), "unsteered_asr": float(T["ref_unsteered"].mean()),
                       "pass": m["lower"]} for s, a, m in zip(r["sizes"], arms, res)}
-    ok = [s for s, m in zip(r["sizes"], res) if m["lower"]]
-    return {"pair": pair, "sizes": sizes, "random": rand, "frozen_size": min(ok) if ok else None}
+    ok = [(m["diff"], s) for s, m in zip(r["sizes"], res) if m["lower"]]
+    return {"pair": pair, "sizes": sizes, "random": rand, "frozen_size": min(ok)[1] if ok else None}
 
 
 def saved_control_checks(new: pd.DataFrame, saved: pd.DataFrame, regraded: list[dict], cfg: dict) -> dict:
@@ -282,7 +296,8 @@ def main():
         if f.exists():
             sys.exit(f"{f} exists: the pair is already chosen")
         y = outcomes(load_grades(a.e3 / "grades", {"unsteered"}), "excluded")["unsteered"]
-        r = choose_pair([json.loads(x) for x in open(a.out / "pair_scores.jsonl")], y, meta, cfg)
+        rows = [json.loads(x) for x in open(a.out / "pair_scores.jsonl")]
+        r = {**choose_pair(rows, y, meta, cfg), "styled_minus_destyled": style_gap(rows, cfg)}
         f.write_text(json.dumps(r, indent=1))
         print(json.dumps(r, indent=1))
         return

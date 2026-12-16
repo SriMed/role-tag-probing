@@ -96,10 +96,17 @@ def is_reference(folds, cfg: dict) -> np.ndarray:
 
 
 def log_odds_arms(cfg: dict, frozen: dict) -> list[dict]:
-    """Decision 2's arms, in the config's order."""
+    """Decision 2's arms, in the config's order, then the extra random directions at layer 6."""
     have = {a["name"]: a for a in [*main_arms(cfg, frozen), contingent_arm(cfg, frozen),
                                    *(e3_arm(k, s) for k in ("steer", "shuffle") for s in (1, 2, 4))]}
-    return [have[n] for n in cfg["log_odds_check"]["arms"]]
+    return [have[n] for n in cfg["log_odds_check"]["arms"]] + [
+        _arm(f"layer6_random_{k}", "random", frozen["size"], site="layer6", draw=k)
+        for k in range(cfg["log_odds_check"]["random_directions"])]
+
+
+def pair_score_arms(cfg: dict) -> list[dict]:
+    """Decision 1's unsteered prompts, with the forgery as E3 ran it and as Gemini destyled it."""
+    return [real_channel_arms(cfg)[0], _arm("destyled", "none", text="destyled")]
 
 
 def edit_for(arm: dict, groups, V: dict, E3: dict, n_bins: int):
@@ -110,7 +117,10 @@ def edit_for(arm: dict, groups, V: dict, E3: dict, n_bins: int):
     g = np.asarray(groups, int)
     if arm["kind"].startswith("e3_"):
         return E3["steer" if arm["kind"] == "e3_steer" else "shuffle_balanced"][g], E3["gap"][g]
-    dirs = np.tile(V["random_layer6"], (len(g), 1)) if arm["kind"] == "random" else -V[f"{arm['pair']}_{arm['site']}"][g]
+    if arm["kind"] == "random":
+        dirs = np.tile(V["random_set_layer6"][arm["draw"]] if "draw" in arm else V["random_layer6"], (len(g), 1))
+    else:
+        dirs = -V[f"{arm['pair']}_{arm['site']}"][g]
     if arm["site"] == "layer16":
         return dirs, E3["gap"][g]
     return dirs, np.tile(V[f"length_{arm['site']}"][g][:, None], (1, n_bins))
