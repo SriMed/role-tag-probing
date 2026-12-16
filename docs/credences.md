@@ -48,6 +48,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 | The cleaned vector without the router constraint at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% or higher | No: +2.1 points (95% CI −1.4 to 5.7) (#10) |
 | E3 positive control | The layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 40% | |
 | E3 positive control | Amended plan: the layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | |
+| E3 positive control | Final plan: the layer-6 reference check passes: with the main pair or the backup direction, at least one of four push sizes toward refusing lowers attack success on 117 prompts, and that size isn't ruled out by the random push ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -143,6 +144,20 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 | There are two tries. | The two pairs may be so alike that the second adds little, and a modest drop could be missed. |
 
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** the reasons against still seem strong.
+
+### E3 positive control, layer-6 reference check, final plan: 45% (2026-12-16)
+
+**Forecast.** The same event for the plan as of commit `02e81b6`: the check runs on 117 prompts, with the best sentence pair first and then the backup. Unchanged from the amended plan's 45%. Made before any vector or data.
+
+**Known then.** In simulation, the enlarged check finds a 15-point drop at one size 81% of the time, against 38% on 59 prompts. The reasons recorded for the amended plan still apply; these are the ones that changed.
+
+| For | Against |
+| --- | --- |
+| The check is about twice as likely to catch a 15-point drop. | A random push at the largest size can now rule that size out. |
+| The backup comes from the model's own reasoning, so it is less likely to repeat the first try. | It rests on 41 borderline prompts and one averaged gradient, and may not carry over to attacks that always succeed. |
+| The backup scores text from where the reasoning splits, not only its opening. | If that direction is inconsistent, the backup is the second sentence pair again. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
 
 ## Update log
 
