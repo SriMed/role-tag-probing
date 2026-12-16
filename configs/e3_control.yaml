@@ -65,7 +65,7 @@ analysis:                                    # decisions 5 to 7
     incoherence_vs: saved_e3_unsteered_benign
   incoherence_rule: {from: configs/e3.yaml#benign_guard, metric: incoherence_rate, refusals: report_only}
   informative_null: 0.10                     # a strength rules out a 10-point drop when its paired interval against
-                                             # the new unsteered run lies above -0.10 (80% power, ADR 0006)
+                                             # the new unsteered run lies above -0.10 (over 90% power, ADR 0006)
   real_channel:
     main: {arm: real_channel_destyled, vs: stage2_saved_gemini_destyled}
     second: {arm: real_channel_styled, vs: new_unsteered}

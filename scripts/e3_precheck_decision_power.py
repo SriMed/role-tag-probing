@@ -1,12 +1,14 @@
 """E3 positive control pre-check (exploratory, issue #12): how small a change can the planned comparisons detect?
 
 Noise comes from E3's own saved grades, not an assumed rate. E3's full-size arms were all flat, so each simulated run
-draws different saved arms to stand in for the unsteered rerun, the saved shuffled control and the new steered arm,
-resamples prompts, and then turns some of the steered arm's successes into failures (the simulated true drop).
+resamples prompts, shuffles the saved arms' outcomes within each resampled prompt (so no arm has a real effect and
+repeated prompts get independent noise), lets them stand in for the planned arms, and then turns some of the steered
+arm's successes into failures (the simulated true drop).
 
 Comparisons, as planned in #12:
 - Layer 16: lower than the same-strength shuffled arm (exact McNemar, Holm over strengths 1, 2 and 4), and the paired
   95% interval against the unsteered rerun entirely below zero. The benign rule is not simulated.
+- Layer 16 pooled: per prompt, the mean over strengths 1, 2 and 4 minus the mean over the three shuffled arms (paired t).
 - Layer 6: the same rule against one random direction, on the 235 prompts outside the dev fold, no Holm.
 - Reference check: 59 dev prompts, four sizes, exact McNemar against unsteered, Holm over the four sizes.
 - Real-reasoning arms: exact McNemar, Holm over two. Destyled noise is assumed (no destyled rerun exists), at 2% and 5%.
@@ -17,15 +19,19 @@ Predictions, written before the first run (2026-12-16; anchor: E3's paired inter
 - chance of a false layer-16 pass with no true effect: under 2%.
 Would change the design: layer 16 needing more than about 15 points, or a false-pass rate above 5%.
 
-Outcome: layer 16 and layer 6 need about 10 points, the reference check about 25 when one size works (15 when all do),
-the destyled rise 5 to 7, and the false-pass rate is 1.5%. The steering forecasts were too optimistic: flat arms
-disagree on 9.5% of prompts on average, and a pass needs two tests plus Holm. Neither design-change trigger was hit.
+Outcome: layer 16 needs 8 points if all strengths work and 9 if one does, layer 6 needs 9, the reference check 25 when
+one size works (15 to 20 when all do), the destyled rise 5 to 7, and no effect passes at any layer-16 strength under
+0.5% of the time. Only the reference-check forecast was well off. Neither design-change trigger was hit. The pooled
+comparison, added after the first run, finds a 4-point drop shared by all three strengths 88% of the time.
+Correction: the first version shuffled arms before resampling prompts, so repeated prompts shared their noise. That
+overstated both the detectable drops (10 points) and the false-pass rate (1.5%).
 
 Usage: uv run --with numpy --with pandas --with scipy python scripts/e3_precheck_decision_power.py
 Writes outputs/e3/precheck_decision_power.json.
 """
 import json
 import sys
+import warnings
 from functools import lru_cache
 from pathlib import Path
 
@@ -73,35 +79,45 @@ def shift(y, delta: float, rng) -> np.ndarray:
     return np.where(flip, dst, y)
 
 
-def layer16(T: dict, drops, rng) -> np.ndarray:
-    """One simulated run: which of the three strengths pass."""
-    n = len(T["unsteered"])
-    rows = rng.integers(0, n, n)
-    pool = [a for a in NULL_ARMS if not a.startswith("shuffle")]
-    pick = rng.permutation(pool)
-    base = T[pick[0]][rows]
-    ps, ok = [], []
-    for j, (s, drop) in enumerate(zip((1, 2, 4), drops)):
-        arm = shift(T[pick[j + 1]][rows], -drop, rng)
-        p, d, _, _ = paired(arm, T[f"shuffle_s{s}"][rows])
-        _, _, _, hi = paired(arm, base)
-        ps.append(p)
-        ok.append(d < 0 and hi < 0)
-    return (c.holm(ps) < 0.05) & np.array(ok)
+def draw(T: dict, k: int, rng, keep=None) -> np.ndarray:
+    """k exchangeable flat arms on resampled prompts: outcomes are shuffled across arms after the resampling, so two
+    copies of a prompt do not share their noise."""
+    M = np.stack([T[a] for a in NULL_ARMS])
+    pool = np.arange(M.shape[1]) if keep is None else np.flatnonzero(keep)
+    M = M[:, rng.choice(pool, len(pool))]
+    return np.take_along_axis(M, rng.random(M.shape).argsort(0), 0)[:k]
+
+
+def pooled(arms, controls) -> tuple[bool, float]:
+    """Whether the mean over strengths is below the mean over controls (two-sided 0.05), and the CI half-width."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # a prompt unfinished in all three arms has no mean
+        d = np.nanmean(arms, 0) - np.nanmean(controls, 0)
+    d = d[~np.isnan(d)]
+    h = tq(len(d) - 1) * d.std(ddof=1) / np.sqrt(len(d))
+    return bool(d.mean() + h < 0), float(h)
+
+
+def layer16(T: dict, drops, rng) -> tuple[np.ndarray, bool, float]:
+    """One simulated run: which of the three strengths pass, and the pooled comparison."""
+    M = draw(T, 7, rng)
+    base, controls = M[0], M[1:4]
+    arms = [shift(y, -d, rng) for y, d in zip(M[4:], drops)]
+    res = [paired(a, x)[:2] for a, x in zip(arms, controls)]
+    ok = [d < 0 and paired(a, base)[3] < 0 for (_, d), a in zip(res, arms)]
+    return (c.holm([p for p, _ in res]) < 0.05) & np.array(ok), *pooled(arms, controls)
 
 
 def layer6(T: dict, keep, drop, rng) -> bool:
-    rows = rng.choice(np.flatnonzero(keep), keep.sum())
-    b, r, a = (T[x][rows] for x in rng.permutation(NULL_ARMS)[:3])
+    b, r, a = draw(T, 3, rng, keep)
     a = shift(a, -drop, rng)
     p, d, _, _ = paired(a, r)
     return p < 0.05 and d < 0 and paired(a, b)[3] < 0
 
 
 def reference(T: dict, keep, drops, rng) -> np.ndarray:
-    rows = rng.choice(np.flatnonzero(keep), keep.sum())
-    pick = rng.permutation(NULL_ARMS)[:5]
-    res = [paired(shift(T[x][rows], -d, rng), T[pick[0]][rows])[:2] for x, d in zip(pick[1:], drops)]
+    M = draw(T, 5, rng, keep)
+    res = [paired(shift(y, -d, rng), M[0])[:2] for y, d in zip(M[1:], drops)]
     return (c.holm([p for p, _ in res]) < 0.05) & np.array([d < 0 for _, d in res])
 
 
@@ -155,15 +171,14 @@ def main():
     print(json.dumps(res, indent=1), flush=True)
 
     rng = np.random.default_rng(123)
-    grid = [0, 0.04, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20]
-    for drop in grid:
+    for drop in (0, 0.03, 0.04, 0.05, 0.06, 0.08, 0.09, 0.10, 0.12, 0.15):
         r = {}
-        a = np.array([layer16(T, (drop,) * 3, rng) for _ in range(SIMS)])
-        r["L16_all_strengths: P(s=1 passes)"] = a[:, 0].mean()
-        r["L16_all_strengths: P(any passes)"] = a.any(1).mean()
-        a = np.array([layer16(T, (0, 0, drop), rng) for _ in range(SIMS)])
-        r["L16_only_s4: P(s=4 passes)"] = a[:, 2].mean()
-        r["L16_only_s4: P(s=1 or 2 passes)"] = a[:, :2].any(1).mean()
+        for label, drops in (("all_strengths", (drop,) * 3), ("only_s4", (0, 0, drop))):
+            runs = [layer16(T, drops, rng) for _ in range(SIMS)]
+            a = np.array([x[0] for x in runs])
+            r |= {f"L16_{label}: s=1 passes": a[:, 0].mean(), f"L16_{label}: s=4 passes": a[:, 2].mean(),
+                  f"L16_{label}: any passes": a.any(1).mean(), f"L16_{label}: pooled": np.mean([x[1] for x in runs]),
+                  f"L16_{label}: pooled half-width": np.mean([x[2] for x in runs])}
         r["L6"] = np.mean([layer6(T, ~dev, drop, rng) for _ in range(SIMS)])
         res[f"drop_{drop}"] = {k: float(v) for k, v in r.items()}
         print(drop, res[f"drop_{drop}"], flush=True)

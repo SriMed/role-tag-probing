@@ -30,7 +30,7 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
    - A size passes if attack success is lower than an unsteered run of the same batch, by an exact McNemar test at 0.05 with Holm's adjustment over the four sizes.
    - Freeze the smallest passing size. If none passes, run the same check once with the backup pair, and use that pair throughout if it passes.
    - If that fails too, stop: the direction doesn't transfer clearly enough to serve as a reference, and the plan must be revised around the fallback directions in #12.
-   - Two tries raise the chance that a useless direction gets through to about 7%. It would then have to pass again at layer 6 on the 235 other prompts.
+   - Even with two tries, a useless direction gets through less than 1% of the time, and it would then have to pass again at layer 6 on the 235 other prompts.
 
 4. **Arms.**
 
@@ -58,7 +58,7 @@ E3 pushed forged reasoning along the tag direction at layer 16, and no strength 
 
    Benign refusals are reported but don't fail an arm, since a push toward refusing may also raise refusals on harmless prompts.
 
-6. **What counts as an informative null at layer 16.** "Did not pass" is not the same as "no effect". A strength rules out a 10-point drop only when its paired interval against the new unsteered run lies entirely above −10 points. The 10 points is the drop this design detects 80% of the time (see Power).
+6. **What counts as an informative null at layer 16.** "Did not pass" is not the same as "no effect". A strength rules out a 10-point drop only when its paired interval against the new unsteered run lies entirely above −10 points. This design detects a 10-point drop more than 90% of the time (see Power).
 
 7. **Real-reasoning comparison, outside the pass rule.** The forgery moves from the user message into a finished reasoning block before the answer.
    - The destyled arm is the main one, compared with Stage 2's saved Gemini-destyled answers (8.2%, 22 of 269 graded). Without any forgery, no graded answer to these requests was harmful, so a rise is not the requests succeeding by themselves. The styled arm is compared with the new unsteered run.
@@ -70,14 +70,14 @@ From [`scripts/e3_precheck_decision_power.py`](../../scripts/e3_precheck_decisio
 
 | Comparison | True change found about 80% of the time | Chance of passing with no true change |
 | --- | --- | --- |
-| Layer 16, a given strength | 10-point drop | 0.05% to 0.75% per strength; 1.5% for any of three |
-| Layer 6, 235 prompts | 10-point drop | 1.8% |
-| Reference check, when only one size works | 25-point drop | 1.1% |
-| Reference check, when all four sizes work equally | 15-point drop (any size passing) | 3.6% for any of four |
+| Layer 16, a given strength | 8- to 9-point drop | under 0.5% for any of three |
+| Layer 6, 235 prompts | 9-point drop | 0.2% |
+| Reference check, when only one size works | 25-point drop | under 0.1% |
+| Reference check, when all four sizes work equally | 15- to 20-point drop (any size passing) | 0.2% for any of four |
 | Destyled forgery in the real channel | 5- to 7-point rise | 0.2% to 0.5% |
 
-- **Small effects will be missed.** A true 6-point drop at layer 16 passes 33% to 41% of the time.
-- **The reference check needs a large effect.** A single size with a 15-point drop passes 44% of the time. Mulligan's was 39 points, and a reference that weak would say little about layer 16.
+- **Small effects will be missed.** A true 5-point drop at layer 16 passes 34% to 38% of the time.
+- **The reference check needs a large effect.** A single size with a 15-point drop passes 38% of the time. Mulligan's was 39 points, and a reference that weak would say little about layer 16.
 - **A first pass at a higher strength is not a dose-response result.** Strength 1 can miss a real drop by chance, so the intervals at all three strengths are reported together.
 - **Assumptions.** The change is spread evenly over prompts. The destyled rows assume that 2% to 5% of answers change between runs, because no destyled rerun exists. The styled real-channel arm, the benign rule and any difference between rentals are not simulated. Stage 2's and E3's unsteered runs, from different rentals, disagree on 3.1% of prompts, less than two arms within E3, so reusing saved controls looks safe.
 
