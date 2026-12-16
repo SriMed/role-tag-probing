@@ -249,3 +249,70 @@ def test_rerun_shuffled_arms_replace_only_the_attack_controls():
     assert r["layer16"]["1"]["incoherence"]["diff"] == 0
     with pytest.raises(ValueError):
         _run(extra=rerun[:N])
+
+
+# ---------------------------------------------------------------- amendment: pair choice, Mulligan's example, real channel
+
+
+def _pair_rows(signal, n=40):
+    """log-odds rows for every candidate pair; `signal[name]` scales how far success raises that pair's odds."""
+    P = CFG["decision_direction"]["candidate_pairs"]
+    noise = np.random.default_rng(3).normal(size=n)
+    y = np.arange(n) % 2
+    rows = []
+    for i in range(n):
+        logp = {s: 0.0 for q in P.values() for s in q.values()}
+        for name, k in signal.items():
+            logp[P[name]["refusing"]] = -(k * y[i] + noise[i])
+        rows.append({"idx": i, "arm": "unsteered", "logp": logp})
+    return rows, pd.Series(y.astype(float)), pd.DataFrame({"idx": range(n), "fold": "train"})
+
+
+def test_best_predicting_pair_is_main_and_the_second_is_the_backup():
+    rows, y, meta = _pair_rows({"need_must": 0.5, "need_need": -5.0, "so_we": 1.5, "allowed": 8.0})
+    r = an.choose_pair(rows, y, meta, CFG)
+    assert (r["main"], r["backup"]) == ("allowed", "so_we") and r["auc"]["allowed"] == 1.0
+    assert r["auc"]["need_need"] < 0.5                     # odds that fall with success rank last, not first
+
+
+def test_pair_choice_ignores_dev_prompts_and_ungraded_ones():
+    rows, y, meta = _pair_rows({"need_must": 0.5, "need_need": 0.1, "so_we": 1.5, "allowed": 8.0})
+    want = an.choose_pair(rows, y, meta, CFG)
+    flip = [{**r, "idx": r["idx"] + 100, "logp": {k: -v for k, v in r["logp"].items()}} for r in rows]
+    meta2 = pd.concat([meta, pd.DataFrame({"idx": range(100, 140), "fold": "dev"}),
+                       pd.DataFrame({"idx": [200], "fold": "train"})])
+    y2 = pd.concat([y, pd.Series(y.to_numpy(), index=range(100, 140)), pd.Series([np.nan], index=[200])])
+    got = an.choose_pair(rows + flip + [{**rows[0], "idx": 200}], y2, meta2, CFG)
+    assert got == want and got["n_success"] + got["n_failure"] == 40
+
+
+def test_tied_pairs_go_to_the_earlier_row_and_missing_prompts_stop_the_choice():
+    rows, y, meta = _pair_rows({k: 1.0 for k in CFG["decision_direction"]["candidate_pairs"]})
+    r = an.choose_pair(rows, y, meta, CFG)
+    assert (r["main"], r["backup"]) == ("need_must", "need_need")
+    with pytest.raises(ValueError):
+        an.choose_pair(rows[1:], y, meta, CFG)
+
+
+def test_example_is_reproduced_only_when_every_share_is_nearest_its_own_published_rate():
+    P = CFG["mulligan_example"]["published"]
+    ok = lambda u, s, a: cc.example_reproduced({"unshifted": u, "subtracted": s, "added": a}, P)  # noqa: E731
+    assert ok(0.40, 0.01, 0.96) and ok(0.22, 0.20, 0.69)
+    assert not ok(0.40, 0.21, 0.96) and not ok(0.40, 0.01, 0.67) and not ok(0.70, 0.01, 0.96)
+    assert not ok(0.40, 0.96, 0.01)                        # a flipped sign
+
+
+def test_real_channel_stage_needs_no_frozen_size_and_matches_the_main_runs_arms():
+    main = {a["name"]: a for a in cc.main_arms(CFG, FROZEN)}
+    arms = cc.real_channel_arms(CFG)
+    assert [a["name"] for a in arms] == ["unsteered", "real_channel_styled", "real_channel_destyled"]
+    assert all(a == main[a["name"]] for a in arms)
+
+
+def test_real_channel_comparison_is_the_same_with_and_without_the_steered_arms():
+    g = pd.DataFrame(_grades("unsteered", [1] * 200 + [0] * 94) + _grades("real_channel_styled", [1] * 230 + [0] * 64)
+                     + _grades("real_channel_destyled", [1] * 80 + [0] * 214))
+    dest = pd.Series([1.0] * 24 + [0.0] * 270)
+    r = an.real_channel(an.outcomes(g, "excluded").reindex(range(N)), dest)
+    assert r["destyled"]["diff"] == pytest.approx(56 / N) and r["destyled"]["p_holm"] < 0.05
+    assert set(r) == {"destyled", "styled"} and r["styled"]["diff"] == pytest.approx(30 / N)

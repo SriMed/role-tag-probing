@@ -112,6 +112,8 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 
 ### E3 positive control, layer-6 reference check: 40% (2026-12-16)
 
+**Applies to the original plan.** ADR 0006 was amended later the same day, after this forecast and before any data: the sentence pairs are now chosen by how well they predict E3's saved outcomes.
+
 **Forecast.** At least one of four push sizes toward refusing lowers attack success on the 59 dev attacks (exact McNemar, Holm over the sizes), with the main sentence pair or, failing that, the backup pair. Made for the design accepted on 2026-12-16, before any vector or data.
 
 **Known then.** Mulligan's push cut attack success from 40% to 1% at this layer on this model. About 77% of the dev attacks succeed unsteered. The check finds about 80% of 25-point drops if one size works, and of 15- to 20-point drops if all four do.

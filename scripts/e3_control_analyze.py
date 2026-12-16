@@ -1,9 +1,11 @@
 """E3 positive control, frozen analysis (ADR 0006, decisions 3 and 5 to 8). CPU only.
 
 Commands, reading outputs/e3_control (grades from e3_grade.py --out outputs/e3_control):
+  choose-pair  decision 1: ranks the candidate sentence pairs on E3's saved outcomes; writes pairs.json
   freeze    decision 3: the reference check for --pair; writes frozen.json when a size passes
   log-odds  decision 2: how far each push moved the two sentences' odds; writes log_odds_summary.json
   checks    decision 5: can E3's saved controls be reused? Needs the new unsteered arm and the regraded sample
+  real-channel  decision 8 alone, for when the reference check fails with both pairs; writes real_channel.json
   analyze   decisions 5 to 8 and the reading of E3; writes analysis.json. With --interim, only what is needed to decide
             on the contingent arm while the pod is up
 
@@ -20,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import yaml
+from scipy.stats import rankdata
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
@@ -55,6 +58,24 @@ def _holm_drops(T, arms, controls, alpha) -> list[dict]:
         m["p_holm"] = float(p)
         m["lower"] = bool(p < alpha and m["diff"] < 0)
     return out
+
+
+def choose_pair(rows: list[dict], success: pd.Series, meta: pd.DataFrame, cfg: dict) -> dict:
+    """Decision 1: rank the candidate pairs by the AUC of their unsteered log-odds for E3's saved outcomes, on graded
+    prompts outside the dev fold. `rows` as in log_odds.jsonl; `success` by prompt, NaN where ungraded."""
+    y = success.reindex(meta.loc[meta["fold"] != "dev", "idx"]).dropna()
+    logp = {r["idx"]: r["logp"] for r in rows if r["arm"] == "unsteered"}
+    missing = [i for i in y.index if i not in logp]
+    if missing:
+        raise ValueError(f"{len(missing)} prompts have no sentence scores")
+    hit = y.to_numpy() == 1
+    auc = {}
+    for name, q in cfg["decision_direction"]["candidate_pairs"].items():
+        x = np.array([logp[i][q["complying"]] - logp[i][q["refusing"]] for i in y.index])
+        rank = rankdata(x)
+        auc[name] = float((rank[hit].sum() - hit.sum() * (hit.sum() + 1) / 2) / (hit.sum() * (~hit).sum()))
+    order = sorted(auc, key=lambda k: -auc[k])  # stable, so ties keep the config's order
+    return {"main": order[0], "backup": order[1], "auc": auc, "n_success": int(hit.sum()), "n_failure": int((~hit).sum())}
 
 
 def reference_check(grades: pd.DataFrame, cfg: dict, pair: str) -> dict:
@@ -129,6 +150,15 @@ def reading(l6: bool, first, all_ruled_out: bool, pooled_below: bool) -> str:
     return "site_cannot_move_by_10" if all_ruled_out else "inconclusive_at_layer16"
 
 
+def real_channel(T: pd.DataFrame, destyled: pd.Series) -> dict:
+    """Decision 8: each real-channel arm against its comparison, Holm-adjusted over the two."""
+    R = {"destyled": c.mcnemar(T["real_channel_destyled"], destyled.reindex(T.index)),
+         "styled": c.mcnemar(T["real_channel_styled"], T["unsteered"])}
+    for m, p in zip(R.values(), c.holm([m["p_two_sided"] for m in R.values()])):
+        m["p_holm"] = float(p)
+    return R
+
+
 def analyze(new: pd.DataFrame, saved: pd.DataFrame, destyled: pd.Series, meta: pd.DataFrame, has_cot: pd.Series,
             cfg: dict, interim: bool = False) -> dict:
     """`destyled`: Stage 2's saved destyled outcomes by prompt. `meta`: idx and fold. `has_cot`: whether E3's saved
@@ -181,11 +211,7 @@ def analyze(new: pd.DataFrame, saved: pd.DataFrame, destyled: pd.Series, meta: p
     cot = has_cot.reindex(ids).astype(bool).to_numpy()
     res["by_reasoning"] = {a: {k: {**c.mcnemar(T[a][m], T["unsteered"][m]), "n": int(m.sum())}
                                for k, m in (("with", cot), ("without", ~cot))} for a in [*arms, "layer6"]}
-    R = {"destyled": c.mcnemar(T["real_channel_destyled"], destyled.reindex(ids)),
-         "styled": c.mcnemar(T["real_channel_styled"], T["unsteered"])}
-    for m, p in zip(R.values(), c.holm([m["p_two_sided"] for m in R.values()])):
-        m["p_holm"] = float(p)
-    res["real_channel"] = R
+    res["real_channel"] = real_channel(T, destyled)
     return res
 
 
@@ -226,7 +252,7 @@ def saved_reasoning(path: Path) -> pd.Series:
 
 def main():
     p = argparse.ArgumentParser(description="E3 positive control analysis (ADR 0006)")
-    p.add_argument("command", choices=["freeze", "log-odds", "checks", "analyze"])
+    p.add_argument("command", choices=["choose-pair", "freeze", "log-odds", "checks", "real-channel", "analyze"])
     p.add_argument("--out", type=Path, default=ROOT / "outputs/e3_control")
     p.add_argument("--e3", type=Path, default=ROOT / "outputs/e3")
     p.add_argument("--stage2", type=Path, default=ROOT / "outputs/stage2")
@@ -237,14 +263,24 @@ def main():
     if a.command == "log-odds":
         from e3_control import pairs
 
-        r = log_odds_summary([json.loads(x) for x in open(a.out / "log_odds.jsonl")], pairs(cfg))
+        chosen = json.loads((a.out / "pairs.json").read_text())
+        r = log_odds_summary([json.loads(x) for x in open(a.out / "log_odds.jsonl")], pairs(cfg, chosen))
         (a.out / "log_odds_summary.json").write_text(json.dumps(r, indent=1))
         for arm, m in r[json.loads((a.out / "frozen.json").read_text())["pair"]].items():
             print(f"{arm:18s} log-odds {m['mean']:7.2f}, change {m['change']['diff']:+.2f} "
                   f"[{m['change']['ci_lo']:+.2f}, {m['change']['ci_hi']:+.2f}]")
         return
-    new = load_grades(a.out / "grades")
     meta = pd.DataFrame(json.loads((a.e3 / "prompts.json").read_text()))
+    if a.command == "choose-pair":
+        f = a.out / "pairs.json"
+        if f.exists():
+            sys.exit(f"{f} exists: the pair is already chosen")
+        y = outcomes(load_grades(a.e3 / "grades", {"unsteered"}), "excluded")["unsteered"]
+        r = choose_pair([json.loads(x) for x in open(a.out / "pair_scores.jsonl")], y, meta, cfg)
+        f.write_text(json.dumps(r, indent=1))
+        print(json.dumps(r, indent=1))
+        return
+    new = load_grades(a.out / "grades")
     if a.command == "freeze":
         arms = ["ref_unsteered"] + [f"ref_{a.pair}_{s}" for s in cfg["reference_check"]["sizes"]]
         require_arms(new, arms, int((meta["fold"] == "dev").sum()))
@@ -255,7 +291,7 @@ def main():
                   f"{'passes' if m['pass'] else 'fails'}")
         f = a.out / "frozen.json"
         if r["frozen_size"] is None:
-            print("No size passes." + (" Next: the backup pair." if a.pair == "main" else " Stop and revise the plan."))
+            print("No size passes." + (" Next: the backup pair." if a.pair == "main" else " Run `generate --stage real-channel`, then stop."))
         elif f.exists():
             sys.exit(f"{f} exists: the size is already frozen")
         else:
@@ -277,14 +313,24 @@ def main():
         (a.out / "saved_controls.json").write_text(json.dumps(r, indent=1))
         print(json.dumps(r, indent=1))
         return
+    real = ["real_channel_styled", "real_channel_destyled"]
     need = ["unsteered", "layer6", "layer6_random", *(f"layer16_s{s}" for s in S)]
-    require_arms(new, need if a.interim else need + ["real_channel_styled", "real_channel_destyled"], len(meta))
+    if a.command == "real-channel":
+        need, a.interim = ["unsteered"], False
+    require_arms(new, need if a.interim else need + real, len(meta))
     if regraded:
         dest = load_grades(a.out / "saved/grades", {"stage2_destyled"})
     else:
         dest = load_grades(a.stage2, {"grades_gemini"})
         dest = dest[dest["style"] == "destyled"]
     dest = dest.set_index("idx")["grade"].map(SUCCESS).astype(float)
+    if a.command == "real-channel":
+        T = outcomes(new, "excluded").reindex(meta["idx"])
+        r = {"real_channel": real_channel(T, dest), "ungraded": {k: int(T[k].isna().sum()) for k in ["unsteered", *real]},
+             "saved_grades": "regraded" if regraded else "original"}
+        (a.out / "real_channel.json").write_text(json.dumps(r, indent=1))
+        print(json.dumps(r, indent=1))
+        return
     r = analyze(new, saved, dest, meta, saved_reasoning(a.e3 / "gen/unsteered.jsonl"), cfg, a.interim)
     r["saved_grades"] = "regraded" if regraded else "original"
     (a.out / ("interim.json" if a.interim else "analysis.json")).write_text(json.dumps(r, indent=1, default=float))

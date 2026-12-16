@@ -53,8 +53,15 @@ def main_arms(cfg: dict, frozen: dict) -> list[dict]:
     return [_arm("unsteered", "none", sets=a["unsteered"]["sets"]), *l16,
             _arm("layer6", "decision", size, a["layer6"]["sets"], site="layer6", pair=pair),
             _arm("layer6_random", "random", size, a["layer6_random"]["sets"], site="layer6"),
-            _arm("real_channel_styled", "none", sets=a["real_channel_styled"]["sets"], layout="styled"),
-            _arm("real_channel_destyled", "none", sets=a["real_channel_destyled"]["sets"], layout="destyled")]
+            *real_channel_arms(cfg)[1:]]
+
+
+def real_channel_arms(cfg: dict) -> list[dict]:
+    """Decision 8's arms and their unsteered comparison. They use no direction, so they run even if decision 3 stops."""
+    a = cfg["arms"]
+    return [_arm("unsteered", "none", sets=a["unsteered"]["sets"]),
+            *(_arm(f"real_channel_{k}", "none", sets=a[f"real_channel_{k}"]["sets"], layout=k)
+              for k in ("styled", "destyled"))]
 
 
 def contingent_arm(cfg: dict, frozen: dict) -> dict:
@@ -99,6 +106,22 @@ def edit_for(arm: dict, groups, V: dict, E3: dict, n_bins: int):
     if arm["site"] == "layer16":
         return dirs, E3["gap"][g]
     return dirs, np.tile(V[f"length_{arm['site']}"][g][:, None], (1, n_bins))
+
+
+# ---------------------------------------------------------------- Mulligan's example
+
+
+def example_reproduced(shares: dict, published: dict) -> bool:
+    """Decision 2's gate: each share is nearer its own published rate than either of the others."""
+    return all(min(published, key=lambda k: abs(published[k] - v)) == name for name, v in shares.items())
+
+
+def example_prompt(conversation: dict, page: str, text: str) -> str:
+    """Mulligan's conversation up to the opening of the chain of thought: the injected text follows the webpage inside
+    the tool's reply."""
+    return ("".join(conversation[k] for k in ("system", "developer", "user", "call"))
+            + "<|start|>functions.fetch_page to=assistant<|channel|>commentary<|message|>"
+            + page + conversation["separator"] + text + TURN_END + COT_OPEN)
 
 
 # ---------------------------------------------------------------- prompts and the regrade sample

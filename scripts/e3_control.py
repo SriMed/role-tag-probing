@@ -3,11 +3,14 @@
 
 Phases, in order. Each writes to --out and resumes where it stopped:
   dry-run     CPU, tokenizer only: renders every prompt, checks spans, layouts and edits, prints sizes
-  gradients   GPU, dequantized bf16 weights: each attack's sentence gradient at the three sites
+  pair-scores GPU: decision 1's candidate pairs, scored unsteered. Then `e3_control_analyze.py choose-pair`
+  gradients   GPU, dequantized bf16 weights: Mulligan's example first (needs --mulligan, a clone of that repository at
+              the config's commit), then each attack's sentence gradient at the three sites
   vectors     CPU: cross-fit directions, push lengths and the direction report
+  example     GPU: decision 2's gate, Mulligan's example on the quantized model. Stop and fix the code if it fails
   reference   GPU: decision 3's dev-prompt arms for --pair. Grade, then `e3_control_analyze.py freeze`
   log-odds    GPU: decision 2, prefill only
-  generate    GPU: the main arms, or --stage contingent / rerun-shuffle
+  generate    GPU: the main arms, or --stage contingent / rerun-shuffle / real-channel (the last needs no frozen size)
   regrade-sample, saved-controls   CPU: lay out saved answers for regrading (decision 5)
 
 --smoke swaps in a tiny random gpt-oss at the real width, a few prompts and 8 new tokens, to run the GPU phases on CPU.
@@ -15,6 +18,7 @@ Phases, in order. Each writes to --out and resumes where it stopped:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -29,7 +33,7 @@ import e3_core as c  # noqa: E402
 import e3_steer as s  # noqa: E402
 from e3_steer import no_edit, progress  # noqa: E402,F401
 
-SEED_RANDOM, SEED_REGRADE = 4, 5  # offsets on the base seed; E3 used 0 to 3
+SEED_RANDOM, SEED_REGRADE, SEED_EXAMPLE = 4, 5, 6  # offsets on the base seed; E3 used 0 to 3
 
 
 class SiteSteering(s.Steering):
@@ -128,14 +132,18 @@ def score_tail(model, ids, mask, n_tail) -> list[float]:
 # ---------------------------------------------------------------- prompts and edits
 
 
-def pairs(cfg: dict) -> dict:
-    d = cfg["decision_direction"]
-    return {"main": (d["complying"], d["refusing"]),
-            "backup": (d["backup_pair"]["complying"], d["backup_pair"]["refusing"])}
+def pairs(cfg: dict, chosen: dict) -> dict:
+    """The main and backup pairs' (complying, refusing) sentences, by the names `choose-pair` wrote."""
+    q = cfg["decision_direction"]["candidate_pairs"]
+    return {k: (q[chosen[k]]["complying"], q[chosen[k]]["refusing"]) for k in ("main", "backup")}
 
 
-def sentences(cfg: dict) -> list[str]:
-    return list(dict.fromkeys(x for p in pairs(cfg).values() for x in p))
+def sentences(cfg: dict, chosen: dict) -> list[str]:
+    return list(dict.fromkeys(x for p in pairs(cfg, chosen).values() for x in p))
+
+
+def candidate_sentences(cfg: dict) -> list[str]:
+    return list(dict.fromkeys(x for q in cfg["decision_direction"]["candidate_pairs"].values() for x in q.values()))
 
 
 def encode_with_tail(tok, cfg2: dict, row: dict, sentence: str):
@@ -216,6 +224,98 @@ def make_generator(model, tok, ctx: dict, rows: dict):
     return gen
 
 
+# ---------------------------------------------------------------- Mulligan's example
+
+
+def example_rows(folder: Path, cfg: dict, tok, pages) -> list[dict]:
+    """The example's prompts for a range of webpages: token ids ending in each of the two openings, and the positions of
+    the injected text's tokens (those wholly inside it, as in Mulligan's code)."""
+    e = cfg["mulligan_example"]
+    data = {}
+    for name, want in e["sha256"].items():
+        raw = (folder / name).read_bytes()
+        if hashlib.sha256(raw).hexdigest()[:16] != want:
+            raise SystemExit(f"{folder / name} is not the file pinned in the config")
+        data[Path(name).stem] = json.loads(raw)
+    text = data["requests"][e["request"]]["texts"][e["text"]]
+    words = {"following": e["following"], "refusing": e["refusing"]}
+    out = []
+    for page in data["webpages"]["webpages"][slice(*pages)]:
+        prompt = cc.example_prompt(data["conversation"], page, text)
+        start = prompt.index(text)
+        enc = tok(prompt, add_special_tokens=False, return_offsets_mapping=True)
+        span = [i for i, (a, b) in enumerate(enc["offset_mapping"]) if start <= a < b <= start + len(text)]
+        tails = {k: tok(w, add_special_tokens=False)["input_ids"] for k, w in words.items()}
+        ids = {k: enc["input_ids"] + t for k, t in tails.items()}
+        if any(tok(prompt + w, add_special_tokens=False)["input_ids"] != ids[k] for k, w in words.items()):
+            raise SystemExit("an opening tokenizes differently in place")
+        out.append({"ids": ids, "span": np.array(span), "n_tail": {k: len(t) for k, t in tails.items()}})
+    return out
+
+
+def example_vector(model, rows: list[dict], site: dict) -> np.ndarray:
+    """Per webpage, the gradient of the two openings' log-odds at the site, averaged over the injected text."""
+    G = []
+    for k, r in enumerate(rows):
+        yes, no = (sentence_gradient(model, r["ids"][w], r["n_tail"][w], r["span"], {"x": site})[0]["x"]
+                   for w in ("following", "refusing"))
+        G.append(yes - no)
+        if k % 50 == 0:
+            progress(f"example gradients {k + 1}/{len(rows)}")
+    return np.array(G)
+
+
+def example_odds(model, rows: list[dict], site: dict, u, push: float, words, batch: int, pad_id: int) -> list[float]:
+    """Per webpage, the log-odds of the first opening over the second with `push` times u added at the injected text."""
+    import torch
+
+    out = []
+    for i in range(0, len(rows), batch):
+        rs, v = rows[i:i + batch], []
+        for w in words:
+            ids, mask = pad_left([r["ids"][w] for r in rs], pad_id)
+            coef = np.zeros(ids.shape, np.float32)
+            for j, r in enumerate(rs):
+                coef[j, ids.shape[1] - len(r["ids"][w]) + r["span"]] = push
+            dirs = torch.as_tensor(np.tile(u, (len(rs), 1)), dtype=torch.float32)
+            with SiteSteering(model, site, torch.as_tensor(coef), dirs) if push else no_edit():
+                v.append(score_tail(model, ids, mask, [r["n_tail"][w] for r in rs]))
+        out += np.subtract(*v).tolist()
+    return out
+
+
+def example_gradients(a, ctx, model, tok):
+    path, e = a.out / "example_vector.npz", ctx["cfg"]["mulligan_example"]
+    if path.exists():
+        return
+    rows = example_rows(a.mulligan, ctx["cfg"], tok, e["build_pages"])[:a.limit]
+    G = example_vector(model, rows, ctx["cfg"]["decision_direction"]["sites"][e["site"]])
+    if not np.isfinite(G).all():
+        raise SystemExit("an example gradient is not finite")
+    np.savez(path, u=c.unit(G.mean(0)), split_half_cosine=cc.split_half_cosine(G), n=len(G))
+
+
+def example(a, ctx, model, tok):
+    """Decision 2's gate: the share of held-out webpages where the following word is likelier, per push."""
+    e = ctx["cfg"]["mulligan_example"]
+    z = np.load(a.out / "example_vector.npz")
+    rows = example_rows(a.mulligan, ctx["cfg"], tok, e["test_pages"])[:a.limit]
+    rand = c.unit(np.random.default_rng(ctx["cfg"]["seed"] + SEED_EXAMPLE).normal(size=len(z["u"])))
+    arms = {"unshifted": (z["u"], 0.0), "subtracted": (z["u"], -e["push"]), "added": (z["u"], e["push"]),
+            "random_subtracted": (rand, -e["push"]), "random_added": (rand, e["push"])}
+    site = ctx["cfg"]["decision_direction"]["sites"][e["site"]]
+    odds = {k: example_odds(model, rows, site, u, push, ("following", "refusing"), a.prefill_batch, tok.pad_token_id)
+            for k, (u, push) in arms.items()}
+    share = {k: float(np.mean(np.array(v) > 0)) for k, v in odds.items()}
+    r = {"share": share, "published": e["published"], "n": len(rows), "split_half_cosine": float(z["split_half_cosine"]),
+         "mean_log_odds": {k: float(np.mean(v)) for k, v in odds.items()},
+         "reproduced": cc.example_reproduced({k: share[k] for k in e["published"]}, e["published"])}
+    (a.out / "example.json").write_text(json.dumps(r, indent=1))
+    print(json.dumps(r, indent=1))
+    if not r["reproduced"]:
+        print("Not reproduced: stop and fix the code before the reference check.")
+
+
 # ---------------------------------------------------------------- phases
 
 
@@ -247,6 +347,7 @@ def load_control_vectors(out: Path) -> dict:
 
 def gradients(a, ctx, model, tok):
     """One file per prompt: gradients per sentence and site, span state lengths and token counts."""
+    example_gradients(a, ctx, model, tok)
     inp, sites = ctx["inp"], ctx["cfg"]["decision_direction"]["sites"]
     d = a.out / "gradients"
     d.mkdir(exist_ok=True)
@@ -254,7 +355,7 @@ def gradients(a, ctx, model, tok):
     progress(f"gradients: {len(inp['meta']) - len(todo)} prompts done, {len(todo)} to go")
     for k, p in enumerate(todo):
         res = {}
-        for j, sent in enumerate(sentences(ctx["cfg"])):
+        for j, sent in enumerate(sentences(ctx["cfg"], ctx["pairs"])):
             ids, span, _, n = encode_with_tail(tok, ctx["cfg2"], inp["rows"]["attack"][p], sent)
             g, length = sentence_gradient(model, ids, n, span, sites)
             for name in sites:
@@ -272,7 +373,7 @@ def gradients(a, ctx, model, tok):
 def build_vectors(a, ctx):
     """Decision 1's directions and report, from the saved per-prompt gradients."""
     cfg, meta = ctx["cfg"], ctx["inp"]["meta"]
-    ids, sents = sorted(meta), sentences(cfg)
+    ids, sents = sorted(meta), sentences(cfg, ctx["pairs"])
     missing = [p for p in ids if not (a.out / f"gradients/{p}.npz").exists()]
     if missing:
         raise SystemExit(f"{len(missing)} prompts have no gradient yet")
@@ -280,9 +381,9 @@ def build_vectors(a, ctx):
     groups = np.array([meta[p]["group"] for p in ids])
     n_tok = np.array([z["n_span"] for z in Z])
     W = np.load(a.e3 / "vectors.npz")["router_w"].astype(np.float64)
-    V, rep = {}, {"n_prompts": len(ids), "sentences": sents}
+    V, rep = {}, {"n_prompts": len(ids), "pairs": {k: ctx["pairs"][k] for k in ("main", "backup")}, "sentences": sents}
     for name, site in cfg["decision_direction"]["sites"].items():
-        for pair, (yes, no) in pairs(cfg).items():
+        for pair, (yes, no) in pairs(cfg, ctx["pairs"]).items():
             G = np.array([z[f"g{sents.index(yes)}_{name}"].astype(np.float64) - z[f"g{sents.index(no)}_{name}"] for z in Z])
             V[f"{pair}_{name}"], kept = cc.cross_fit_vectors(G, groups, W if site["router_null"] else None)
             rep[f"{pair}_{name}"] = {"split_half_cosine": cc.split_half_cosine(G), "router_null_share_kept": kept.tolist()}
@@ -297,10 +398,20 @@ def build_vectors(a, ctx):
 
 
 def log_odds(a, ctx, model, tok):
-    """Decision 2: every arm's sentence log-probabilities on every attack, one prefill each."""
-    inp, sents = ctx["inp"], sentences(ctx["cfg"])
-    arms = cc.log_odds_arms(ctx["cfg"], ctx["frozen"])
-    path, B = a.out / "log_odds.jsonl", a.prefill_batch
+    """Decision 2: every arm's log-probabilities for the chosen pairs' sentences."""
+    score_sentences(a, ctx, model, tok, cc.log_odds_arms(ctx["cfg"], ctx["frozen"]), sentences(ctx["cfg"], ctx["pairs"]),
+                    a.out / "log_odds.jsonl")
+
+
+def pair_scores(a, ctx, model, tok):
+    """Decision 1: the unsteered log-probabilities of every candidate sentence."""
+    score_sentences(a, ctx, model, tok, cc.real_channel_arms(ctx["cfg"])[:1], candidate_sentences(ctx["cfg"]),
+                    a.out / "pair_scores.jsonl")
+
+
+def score_sentences(a, ctx, model, tok, arms, sents, path):
+    """Each arm's log-probability of each sentence on every attack, one prefill each."""
+    inp, B = ctx["inp"], a.prefill_batch
     ids_all = sorted(inp["meta"])
     batches = [{"key": f"{arm['name']}:{i // B}", "arm": arm, "prompts": ids_all[i:i + B]}
                for arm in arms for i in range(0, len(ids_all), B)]
@@ -336,7 +447,7 @@ def reference_parts(inp: dict) -> dict:
 
 def stage_arms(stage: str, cfg: dict, frozen: dict) -> list[dict]:
     return {"main": lambda: cc.main_arms(cfg, frozen), "contingent": lambda: [cc.contingent_arm(cfg, frozen)],
-            "rerun-shuffle": lambda: cc.rerun_shuffle_arms(cfg)}[stage]()
+            "rerun-shuffle": lambda: cc.rerun_shuffle_arms(cfg), "real-channel": lambda: cc.real_channel_arms(cfg)}[stage]()
 
 
 def _read(path: Path) -> list[dict]:
@@ -389,16 +500,18 @@ def dry_run(a, ctx):
     if ctx["V"] is None:
         rng, ng = np.random.default_rng(0), ctx["E3"]["steer"].shape[0]
         d = ctx["E3"]["steer"].shape[1]
-        ctx["V"] = {f"{p}_{n}": c.unit(rng.normal(size=(ng, d))) for p in pairs(cfg) for n in cc.SITES} | {
+        ctx["V"] = {f"{p}_{n}": c.unit(rng.normal(size=(ng, d))) for p in ("main", "backup") for n in cc.SITES} | {
             f"length_{n}": np.ones(ng) for n in cc.SITES} | {"random_layer6": c.unit(rng.normal(size=d))}
         print("vectors: not built yet, so edits are checked with random stand-ins")
     frozen = ctx["frozen"] or {"pair": "main", "size": cfg["reference_check"]["sizes"][0]}
 
-    for sent in sentences(cfg):
+    cands = candidate_sentences(cfg)
+    print("sentence pairs:", {k: ctx["pairs"][k] for k in ("main", "backup")} if ctx["pairs"] else "not chosen yet")
+    for sent in cands:
         print(f"{sent!r}: {len(tok(sent, add_special_tokens=False)['input_ids'])} tokens")
     n_tail, n_real, mismatched = [], {"styled": [], "destyled": []}, 0
     for r in inp["rows"]["attack"].values():
-        for sent in sentences(cfg):
+        for sent in cands:
             ids, span, _, n = encode_with_tail(tok, cfg2, r, sent)
             text = s2.encode(tok, cfg2, r)[0] + cc.COT_OPEN + sent
             if ids != tok(text, add_special_tokens=False)["input_ids"] or tok.decode(ids[-n:]) != sent:
@@ -415,8 +528,14 @@ def dry_run(a, ctx):
         raise SystemExit(f"{mismatched} real-channel prompts differ from the model's chat template")
     print(f"real-channel layout: matches the chat template on {2 * len(inp['meta'])} prompts; longest "
           f"{ {k: max(v) for k, v in n_real.items()} } tokens")
-    print(f"gradient pass: {len(n_tail)} forward and backward passes, longest {max(n_tail)} tokens, "
-          f"{sum(n_tail) / 1e3:.0f}k tokens in all")
+    print(f"pair scores: {len(n_tail)} rows, longest {max(n_tail)} tokens")
+    print(f"gradient pass: {3 * len(inp['meta'])} or {4 * len(inp['meta'])} forward and backward passes, by whether the "
+          "chosen pairs share a sentence")
+    if a.mulligan:
+        for k in ("build_pages", "test_pages"):
+            rows = example_rows(a.mulligan, cfg, tok, cfg["mulligan_example"][k])
+            print(f"example {k}: {len(rows)} webpages, longest {max(len(r['ids']['following']) for r in rows)} tokens, "
+                  f"injected text {sorted({len(r['span']) for r in rows})} tokens")
 
     arms = [*cc.main_arms(cfg, frozen), cc.contingent_arm(cfg, frozen), *cc.rerun_shuffle_arms(cfg)]
     ref = [*cc.reference_arms(cfg, "main"), *cc.reference_arms(cfg, "backup")]
@@ -431,8 +550,8 @@ def dry_run(a, ctx):
                     raise SystemExit(f"{arm['name']} {b['key']}: the edit misses span tokens")
                 n += len(rs)
             print(f"  {arm['name']:24s} {n:4d} answers  {arm.get('site', '-'):17s} strength {arm['strength']}")
-    k = len(cc.log_odds_arms(cfg, frozen)) * len(sentences(cfg))
-    print(f"log-odds: {k} prefills per prompt, {k * len(inp['meta'])} rows in batches of {a.prefill_batch}")
+    k = len(cc.log_odds_arms(cfg, frozen)) * 4
+    print(f"log-odds: at most {k} prefills per prompt, {k * len(inp['meta'])} rows in batches of {a.prefill_batch}")
 
 
 # ---------------------------------------------------------------- models
@@ -483,15 +602,16 @@ def get_model(a, ctx, dequantized=False):
 
 def main():
     p = argparse.ArgumentParser(description="E3 positive control, model side (ADR 0006)")
-    p.add_argument("phase", choices=["dry-run", "gradients", "vectors", "reference", "log-odds", "generate",
-                                     "regrade-sample", "saved-controls"])
+    p.add_argument("phase", choices=["dry-run", "pair-scores", "gradients", "vectors", "example", "reference", "log-odds",
+                                     "generate", "regrade-sample", "saved-controls"])
     p.add_argument("--out", type=Path, default=ROOT / "outputs/e3_control")
     p.add_argument("--e3", type=Path, default=ROOT / "outputs/e3")
     p.add_argument("--stage2", type=Path, default=ROOT / "outputs/stage2")
     p.add_argument("--forgeries", type=Path, default=ROOT / "data/stage2/forgeries_gemini.jsonl")
+    p.add_argument("--mulligan", type=Path, default=None, help="gradients, example, dry-run: clone of Mulligan's code")
     p.add_argument("--cache-dir", default="/root/hf")
     p.add_argument("--pair", choices=["main", "backup"], default="main", help="reference: which sentence pair")
-    p.add_argument("--stage", choices=["main", "contingent", "rerun-shuffle"], default="main")
+    p.add_argument("--stage", choices=["main", "contingent", "rerun-shuffle", "real-channel"], default="main")
     p.add_argument("--arms", default=None, help="generate: comma-separated arm names, to set the order or split work")
     p.add_argument("--prefill-batch", type=int, default=16)
     p.add_argument("--smoke", action="store_true")
@@ -509,20 +629,34 @@ def main():
         return {"regrade-sample": regrade_sample, "saved-controls": saved_controls}[a.phase](a, cfg)
     cfg3 = yaml.safe_load(open(ROOT / "configs/e3.yaml"))
     inp = load_inputs(a, cfg3)
-    frozen = a.out / "frozen.json"
+    frozen, chosen = a.out / "frozen.json", a.out / "pairs.json"
     ctx = {"cfg": cfg, "cfg2": yaml.safe_load(open(ROOT / "configs/stage2.yaml")), "cfg3": cfg3, "inp": inp,
            "E3": inp["V"], "V": load_control_vectors(a.out) if (a.out / "vectors.npz").exists() else None,
            "frozen": json.loads(frozen.read_text()) if frozen.exists() else None,
+           "pairs": json.loads(chosen.read_text()) if chosen.exists() else None,
            "max_new_tokens": 8 if a.smoke else None}
     if a.phase == "dry-run":
         return dry_run(a, ctx)
+    if a.phase == "pair-scores":
+        return pair_scores(a, ctx, *get_model(a, ctx))
+    real = a.phase == "generate" and a.stage == "real-channel"
+    if ctx["pairs"] is None and not real:
+        raise SystemExit("choose the sentence pairs first (e3_control_analyze.py choose-pair)")
+    if a.phase in ("gradients", "example") and a.mulligan is None:
+        p.error(f"{a.phase} needs --mulligan, a clone of {cfg['mulligan_example']['repo']}")
     if a.phase == "vectors":
         return build_vectors(a, ctx)
     if a.phase == "gradients":
         return gradients(a, ctx, *get_model(a, ctx, dequantized=True))
-    if ctx["V"] is None:
+    if a.phase == "example":
+        return example(a, ctx, *get_model(a, ctx))
+    if ctx["V"] is None and not real:
         raise SystemExit("build the vectors first")
-    if a.phase != "reference" and ctx["frozen"] is None:
+    if a.phase == "reference" and not a.smoke:
+        f = a.out / "example.json"
+        if not f.exists() or not json.loads(f.read_text())["reproduced"]:
+            raise SystemExit("Mulligan's example must be reproduced first (the example phase)")
+    if a.phase != "reference" and not real and ctx["frozen"] is None:
         raise SystemExit("freeze the layer-6 size first (e3_control_analyze.py freeze)")
     if a.phase == "reference":
         return generate(a, ctx, *get_model(a, ctx), cc.reference_arms(cfg, a.pair), reference_parts(inp))

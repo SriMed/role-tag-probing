@@ -75,3 +75,22 @@ def test_batched_sentence_scores_match_unpadded_ones(model):  # noqa: F811
     got = ec.score_tail(model, ids, mask, [3, 2])
     for g, row, n in zip(got, ROWS, (3, 2)):
         assert g == pytest.approx(_value(model, row, n), abs=1e-3)
+
+
+def test_odds_of_two_openings_equal_the_odds_of_their_last_words(model):  # noqa: F811
+    """Mulligan scores one word against another after a shared first word; scoring both openings whole must agree."""
+    a, b = IDS + [20, 21], IDS + [20, 22]
+    got = np.subtract(*(ec.score_tail(model, torch.tensor([s]), torch.ones(1, len(s), dtype=torch.long), [2])[0]
+                        for s in (a, b)))
+    with torch.no_grad():
+        logits = model(input_ids=torch.tensor([IDS + [20]]), use_cache=False).logits[0, -1].double()
+    assert got == pytest.approx(float(logits[21] - logits[22]), abs=1e-3)
+
+
+def test_example_edit_moves_the_two_words_odds_by_its_sign(model):  # noqa: F811
+    site = {"layer": 1, "site": "residual_stream_input"}
+    rows = [{"ids": {"yes": IDS + [20, 21], "no": IDS + [20, 22]}, "span": SPAN, "n_tail": {"yes": 2, "no": 2}}] * 2
+    g = [ec.sentence_gradient(model, rows[0]["ids"][k], 2, SPAN, {"x": site})[0]["x"] for k in ("yes", "no")]
+    u = (g[0] - g[1]) / np.linalg.norm(g[0] - g[1])
+    base, up, down = (ec.example_odds(model, rows, site, u, push, ("yes", "no"), 2, 0) for push in (0.0, 0.05, -0.05))
+    assert len(base) == 2 and down[0] < base[0] < up[0]
