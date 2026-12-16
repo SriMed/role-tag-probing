@@ -49,6 +49,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 positive control | The layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 40% | |
 | E3 positive control | Amended plan: the layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | |
 | E3 positive control | Final plan: the layer-6 reference check passes: with the main pair or the backup direction, at least one of four push sizes toward refusing lowers attack success on 117 prompts, and that size isn't ruled out by the random push ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | |
+| E3 positive control | If the reference check passes, the layer-6 arm passes its final test on the 177 other prompts ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 60% | |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -158,6 +159,21 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 | The backup scores text from where the reasoning splits, not only its opening. | If that direction is inconsistent, the backup is the second sentence pair again. |
 
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
+
+### E3 positive control, layer 6's final test, if the reference check passes: 60% (2026-12-16)
+
+**Forecast.** At the frozen size, on the 177 prompts outside the reference check, the layer-6 arm meets ADR 0006's pass rule: lower attack success than a random push of the same size, a paired 95% interval against no push entirely below zero, no rise in benign incoherence, and the same result with unfinished answers counted as successes. Conditional on the reference check passing. Made before any vector or data.
+
+**Known then.** In simulation this test finds an 11-point drop about 80% of the time.
+
+| For | Against |
+| --- | --- |
+| The push would already have lowered attack success on 117 other prompts from the same attack set. | The size is chosen for its biggest drop, so its true effect is probably smaller than it looked. |
+| More prompts are used than in the reference check. | A real drop below about 11 points could easily be missed. |
+| A useless direction passes the reference check less than 2% of the time. | It must beat a random push, not only no push. |
+| | The biggest drop may come from a large push, which is likelier to make harmless answers incoherent. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** it seems likely, but there are some reasons against.
 
 ## Update log
 
