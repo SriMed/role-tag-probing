@@ -54,6 +54,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 positive control | Destyled forgeries succeed more in the real reasoning channel than in the user message, by the Holm-adjusted exact McNemar test ([ADR 0006](decisions/0006-e3-positive-control.md), decision 8) | 70% | Yes: 8.2% → 60.2%, +50.6 points paired (95% CI 44.3 to 56.8); the model also skips its own reasoning there, so the cause is open (#12) |
 | Check A on saved data | Within styled forgeries, a stronger residual tag gap goes with fewer successful attacks (A2 in [ADR 0007](decisions/0007-checks-on-saved-data.md): AUROC in that direction, significant after Holm correction) | 15% | Yes: AUROC 0.614 (95% CI 0.545–0.684), Holm p = 0.006. A later audit traces it to how think-like the text reads under either tag, not to the tag |
 | Check B on saved data | On GLM-reworded forgeries that succeeded, the perceived-role probe (mean CoTness) separates them from benign reasoning better than a text filter trained on ordinary forgeries ([ADR 0007](decisions/0007-checks-on-saved-data.md): the 95% paired interval for the AUROC difference lies above zero) | 30% |  No: 0.120 vs 1.000, difference −0.880 (95% CI −0.911 to −0.848) |
+| Check C on saved data | E3's ten random pushes at strength 1 still raise attack success when compared with the average of three unpushed runs on the same 88 prompts ([ADR 0007](decisions/0007-checks-on-saved-data.md): the 95% paired interval lies above zero) | 35% | |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -252,6 +253,21 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 **Agent's forecast:** 10%, given after mine, mainly because the harmless set is real reasoning.
 
 **Afterwards (2026-12-16):** it did not happen. The probe scored 0.120 and the filter 1.000. The reason about real reasoning held: harmless reasoning averages 0.87 CoTness against 0.68 for the rewrites. Topic alone explains only part of the filter's win (0.715). Neither list of reasons raised the main cue found: every rewrite keeps the forgery's argument that policy allows the request.
+
+### Check C on saved data, random pushes against three unpushed runs: 35% (2026-12-16)
+
+**Forecast.** Averaged over E3's ten random directions at strength 1, attack success on the 88 prompts is above the average of the three saved unpushed runs, with a 95% interval over prompts above zero. Made before the other two unpushed runs were compared on these prompts.
+
+**Known then.** Against E3's single unpushed run the rise was 4.1 points. That run had 61.6% success on these prompts and 74.1% on the rest.
+
+| For | Against |
+| --- | --- |
+| All ten random directions raised success. | All ten were compared with the same unpushed run, so one low run would lift them all. |
+| [Korznikov et al.](https://arxiv.org/abs/2509.22067) find that random pushes raise harmful compliance in other models. | Four points is three or four prompts out of 88, so a real rise could be too small to confirm. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
+
+**Agent's forecast:** 25%, given after mine, because the rise is small and rests on one unpushed run.
 
 ## Update log
 
