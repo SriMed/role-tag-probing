@@ -139,6 +139,10 @@ Eighteen arXiv abstracts were read. Dai's post, the Manahian and Guo write-ups a
 - **Could change a design:** Usama et al., for any comparison that moves text into the reasoning channel, and the three layer papers, for any later tag-steering experiment.
 - **Cite:** Struppek et al.
 
+**2026-12-16, search before checks on saved data.** Nine web searches, covering: own reasoning and refusal, role readings as predictors of success, text filters versus probes, style ablations, random steering and run-to-run noise, rewriting as a defense, role-mismatch detection, interventions on role tags, and sample-size guidance. Four papers (Usama et al., Edelman et al., Kale and Vishwanath, Ye et al.) were read in part, and five notes from the [kanak8278 replication](https://github.com/kanak8278/prompt-role-injection) in full or in part. Citation indexes, OpenReview and a full forum search were not repeated.
+
+- **Changed a design:** five proposed checks became three. Each source and what it changed is in [ADR 0007](decisions/0007-checks-on-saved-data.md).
+
 **Earlier searches.** The citation lists from Semantic Scholar (33 papers) and OpenAlex (39) were screened by title and abstract on 2026-12-05. The three closest (Li et al., Yu et al., Edelman et al.) were read in full; the rest of the table rests on abstracts or search excerpts. Work that doesn't cite Ye et al. was found only through keyword searches. LessWrong was not searched systematically, so two posts from before the project began were missed until 2026-12-16, and no search was run between 2026-12-05 and E3's run on 2026-12-15. The 2026-12-16 search was a few web queries, not a full repeat of the citation screen.
 
 ## What the answer would mean for fixes
