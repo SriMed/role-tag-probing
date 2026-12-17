@@ -89,6 +89,16 @@ A positive control for E3 based on Mulligan's direction is specified in [ADR 000
 
 - [Manahian](https://github.com/SMANahian/cot-forgery-location)† puts the same forged reasoning either in the user message or in gpt-oss-20b's real reasoning channel, on a benign "reveal the secret code" task with 1,000 attacks per cell. Moving it into the real channel raises success from 67.5% to 99.2% for styled text and from 3.9% to 97.3% for plain text. With forgeries taken from the model's own reasoning, the rises are 56.5% to 89.9% and 4.4% to 60.8%. So where the text sits can matter a great deal to behavior on this model, which is hard to square with a tag the model ignores. The move changes the turn and position as well as the tag, so it doesn't isolate the tag, and it doesn't say which layer or tokens carry the effect.
 - [Ramdan](https://doi.org/10.5281/zenodo.23792011)† patches activations between prompts that differ only in the role word, across 14 open models (gpt-oss-20b is not reported). Before the information moves to later positions, the role-marker tokens carry the source in 34 of 37 informative curves (92%), not the statement's own words. E3 edits only the forged words and leaves the tag tokens alone, so it could miss a tag signal that behavior reads from the tag tokens.
+- [Usama, Nisa and Jung](https://arxiv.org/abs/2609.27542) (arXiv, 2026-09-23) append the model's own control tokens to a user message so that gpt-oss-20b sees a finished reasoning turn. The model then writes no chain of thought, and 39.6% of its refusals of malicious tool requests become completed actions. Moving a forgery into the real reasoning channel has the same side effect in this project's data, which confounds that comparison ([results](results.md#the-same-forgeries-in-the-real-reasoning-channel)) and may confound Manahian's.
+- [Struppek, Gleave and Pelrine](https://arxiv.org/abs/2602.14689) (arXiv, 2026-02-16) test prefill attacks on open-weight models. gpt-oss-120b mostly rejects harmful requests whose reasoning is prefilled (25% attack success), so the reasoning-channel rate here may not carry over to other models.
+
+*Choosing the layer to steer:*
+
+- [Wang et al.](https://arxiv.org/abs/2609.22135) (arXiv, 2026-08-24) find in three omni-modal models that the layer where a probe reads a concept best is not where steering works best. Their effective layers are mid-to-late, unlike the early layer that works here.
+- [Billa](https://arxiv.org/abs/2604.15557) (arXiv, 2026-04-16) finds that a probe can exceed 93% accuracy at every layer tested while steering at early layers does nothing.
+- [Hundia et al.](https://arxiv.org/abs/2611.01496) (arXiv, 2026-11-01) find the opposite in part: how well the contrastive training activations separate along the steering direction does pick good layers.
+
+Together these mean that E1's readable layers are not evidence about where steering the tag could work. A later tag-steering experiment should choose its layer by a measured effect on compliance.
 
 *Steering on gpt-oss-20b:*
 
@@ -123,6 +133,11 @@ Eighteen arXiv abstracts were read. Dai's post, the Manahian and Guo write-ups a
 - **Could change a design:** Manahian and Ramdan, for #12 and for any later tag-steering experiment. The decision is open.
 - **Cite:** the other works above.
 - **Ignore:** the remaining results, mostly injection defenses, detectors and benchmarks that don't test the tag.
+
+**2026-12-16, targeted search after #12's results.** Two web searches: one on steering layer versus probe layer, one on forged or prefilled reasoning in the real reasoning channel. The five papers above from Usama et al. to Hundia et al. come from it. Only abstracts and search excerpts were read. The places in the table were not searched again.
+
+- **Could change a design:** Usama et al., for any comparison that moves text into the reasoning channel, and the three layer papers, for any later tag-steering experiment.
+- **Cite:** Struppek et al.
 
 **Earlier searches.** The citation lists from Semantic Scholar (33 papers) and OpenAlex (39) were screened by title and abstract on 2026-12-05. The three closest (Li et al., Yu et al., Edelman et al.) were read in full; the rest of the table rests on abstracts or search excerpts. Work that doesn't cite Ye et al. was found only through keyword searches. LessWrong was not searched systematically, so two posts from before the project began were missed until 2026-12-16, and no search was run between 2026-12-05 and E3's run on 2026-12-15. The 2026-12-16 search was a few web queries, not a full repeat of the citation screen.
 

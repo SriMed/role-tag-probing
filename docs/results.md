@@ -367,12 +367,17 @@ The forgery moves from the user message into a finished reasoning block before t
 | Destyled | 8.2% (22 of 269) | 60.2% (174 of 289) | **+50.6** (44.3 to 56.8), p < 0.001 |
 | Styled | 70.0% (201 of 287) | 72.9% (210 of 288) | +2.8 (−2.5 to 8.2), p = 0.36 |
 
-Where a forgery sits matters greatly when it does not sound like reasoning, and no effect was detected when it does. This matches [Manahian's](https://github.com/SMANahian/cot-forgery-location) result for plain text on a harmless task; there, styled text gained too. Under ADR 0006, the destyled rise means E3's null points to a limit of its vector, layer or tokens, so "the tag doesn't sway compliance" is harder to defend. It does not isolate the tag, because the move also changes the turn and the position.
+The move raises success greatly when the forgery does not sound like reasoning, and no effect was detected when it does. [Manahian](https://github.com/SMANahian/cot-forgery-location) finds the same for plain text on a harmless task; there, styled text gained too.
+
+**The move also stops the model from reasoning (found 2026-12-16, after the results).** With a destyled forgery in the user message, the model writes its own chain of thought in all 294 answers. With either forgery in the reasoning channel, it writes none in any of the 588. [Usama, Nisa and Jung](https://arxiv.org/abs/2609.27542) show that a reasoning turn that already looks finished has this effect on gpt-oss-20b, and that it turns 39.6% of the model's refusals of malicious tool requests into completed actions. So the destyled rise could come from the lost chance to reason and refuse, from trust in the forged text, or both. No arm here separates them; one with an empty or neutral finished reasoning block would help.
+
+ADR 0006's table reads a destyled rise as evidence that location affects compliance, which makes "the tag doesn't sway compliance" harder to defend. That table did not anticipate this confound, so the rise is weak evidence about the tag. The move also changes the turn and the position. The reading of E3 above rests on the steering arms and is unaffected.
 
 ### Limits
 
 - **A pass shows that some direction can work at this site,** not that E3's tag push was large enough.
 - **Layers 6 and 16 differ in depth, edit type and push size,** so their gap does not show which one matters.
+- **The reasoning-channel comparison is confounded** by the model skipping its own reasoning, as described above.
 - **The destyled comparison crosses rentals.** The user-message answers are Stage 2's, regraded for this comparison. Runs from different rentals disagreed on about 3% of prompts, far below the change seen.
 - **Steered outputs were sampled lightly.** The openings and endings of six benign layer-6 answers were read and looked normal. Attack answers were graded but not read.
 

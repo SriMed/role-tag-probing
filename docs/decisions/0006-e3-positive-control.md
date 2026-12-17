@@ -6,7 +6,7 @@
 - **Third amendment,** same day and still before any vector or data: the reference check freezes the passing size with the biggest drop, not the smallest passing one (decision 3). Three readouts that need no answers are added, none of them a gate (decisions 1 and 2).
 - **Fourth amendment,** same day, with the researcher's approval and still before any vector or data: if the reference check fails with both pairs, layer 16 is tested anyway (decision 3).
 - **Fifth amendment,** same day, with the researcher's approval and still before any vector or data: the backup direction is built from the model's own reasoning instead of the second sentence pair (decision 1). [Why](#why-the-backup-uses-the-models-own-reasoning).
-- **Outcome (2026-12-16):** layer 6 passes and layer 16 first passes at strength 4, so E3 is close to unresolved. Destyled forgeries succeed 50.6 points more often in the real reasoning channel ([results](../results.md#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)).
+- **Outcome (2026-12-16):** layer 6 passes and layer 16 first passes at strength 4, so E3 is close to unresolved. Destyled forgeries succeed 50.6 points more often in the real reasoning channel, but the model also writes no reasoning of its own there, which this plan did not anticipate ([results](../results.md#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)).
 - **Timing:** designed after E3's results were seen. It tests E3's setup. It cannot turn E3 into support for H2, and its results must be labeled as added afterwards.
 - **Issue:** [#12](https://github.com/SriMed/role-tag-probing/issues/12)
 - **Config:** [`configs/e3_control.yaml`](../../configs/e3_control.yaml) holds the values below. Anything it doesn't set comes from [ADR 0005](0005-e3-specification.md).
@@ -172,7 +172,7 @@ The simulation leaves out the benign rule, unfinished answers and the random-dir
 - E3's strength-1 push is already 5% to 9% of the state's length at its site. Mulligan's main push is about 0.5%, at a different site. Size alone is therefore an unlikely reason for a layer-16 failure, though the two percentages aren't directly comparable.
 - About 16% of graded attacks in E3's unsteered run have no chain of thought. A direction built on its opening may not act on them. The split in decision 7 measures this but doesn't fix it.
 - E3's setup keeps routing fixed only at layer 16, while RARE also corrects it at later layers. A weak effect here could partly come from routing changes downstream.
-- Moving a forgery into the real channel changes its turn and position as well as its tag, so a rise doesn't isolate the tag. It also moves text toward "think", while E3 pushed toward "user".
+- Moving a forgery into the real channel changes its turn and position as well as its tag, so a rise doesn't isolate the tag. *Added after the results:* it also leaves the model with no reasoning of its own, so a rise may reflect that instead. It also moves text toward "think", while E3 pushed toward "user".
 
 ## Why the plan was amended
 
