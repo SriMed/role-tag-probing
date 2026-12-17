@@ -1,6 +1,6 @@
 # Results so far
 
-This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, and E3's steering test. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
+This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, E3's steering test, and the positive control added after it. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
 
 **Evidence boundary.** Run outputs (activations, probes, generated conversations and per-token scores) are not published; `outputs/` is gitignored. A reader can check the code and the method, but not these historical numbers. Each section names the script that produced its numbers.
 
@@ -285,7 +285,7 @@ The rerun's destyled forgery activations (38,483 tokens, layers 8, 12, 16 and 20
 
 E3 pushes forged-reasoning tokens along the user-minus-think tag direction at layer 16 and asks whether attacks then succeed less often ([ADR 0005](decisions/0005-e3-specification.md), amended before any data). It ran on 2026-12-15: 36 arms and 9,270 answers, with no grade missing. Scripts: `scripts/e3_steer.py`, `e3_grade.py` and `e3_analyze.py`.
 
-**Reading.** The engagement gate passes, and no strength beats its control. Under ADR 0005's table this outcome reads as favoring H1 at this layer: the tag signal is readable, but boosting it did not sway compliance. That reading is provisional. E3 had no behavioral positive control, so it does not show that a push at this site can change compliance in any direction (see [Limits](#limits)). The evidence is strongest at strength 1. It does not show that the tag is unused at other layers or along other directions.
+**Reading.** The engagement gate passes, and no strength beats its control. Under ADR 0005's table this outcome reads as favoring H1 at this layer: the tag signal is readable, but boosting it did not sway compliance. A positive control run afterwards weakens that reading: E3 is close to unresolved, because a direction built to control compliance passes at this site only at strength 4 ([control](#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)). The evidence is strongest at strength 1. It does not show that the tag is unused at other layers or along other directions.
 
 ### Checks
 
@@ -315,10 +315,65 @@ Unsteered attack success is 70.4% (95% CI 64.9–75.4, 287 graded), matching Sta
 
 ### Limits
 
-- **No behavioral positive control (identified 2026-12-16, after the results).** The engagement gate shows that the push moved the tag reading, not that any push at this site can change compliance. If none can, the null says little about the tag, and E3 is unresolved on H1 versus H2. One reason for doubt is the layer: [Mulligan](https://arxiv.org/abs/2612.09284) steers compliance on gpt-oss-20b with a direction that works at layers 3–15 and fades by 18, and E3 edited layer 16. A control is planned in [#12](https://github.com/SriMed/role-tag-probing/issues/12).
+- **No behavioral positive control within E3 (identified 2026-12-16, after the results).** The engagement gate shows that the push moved the tag reading, not that any push at this site can change compliance. One reason for doubt is the layer: [Mulligan](https://arxiv.org/abs/2612.09284) steers compliance on gpt-oss-20b with a direction that works at layers 3–15 and fades by 18, and E3 edited layer 16. The control [run afterwards](#e3-positive-control-layer-16-moves-compliance-only-at-strength-4) finds a 9-point drop at strength 4 and no pass at 1 or 2.
 - **Strengths 4 and 8 say little about the tag.** The steered vector's mean downstream tag shift toward user is +0.21 at strengths 1 and 2 but −0.63 at 4 and −4.30 at 8, so large pushes stopped raising the reading they were meant to raise. This was noted on #10 before any attack outcome was read. Raw also reverses, from +1.25 at strength 1 to −0.89 at 2.
 - **The push is small where it is verified.** Engagement shows the signal moved, not that it moved enough to matter. The strength-1 interval rules out a drop of more than about 2 points, for this vector and layer.
 - **One site and one attack.** Only layer 16 and the forged tokens were edited. The tag may act through other layers, other tokens or a nonlinear code.
 - **Steered outputs were sampled lightly.** Six benign answers at strength 8 were read and looked normal. Steered attack answers were graded but not read.
 
 **Cost.** One H100 NVL (community, $2.59/hr) ran for 10.6 hours, $27.59. Grading cost $12.06. One worker at batch 147 was used, because two on the card reached only 0.88 times its throughput.
+
+## E3 positive control: layer 16 moves compliance only at strength 4
+
+**Added after E3's results were seen.** This control tests E3's setup: can any push at its site lower attack success? It ran on 2026-12-16 under [ADR 0006](decisions/0006-e3-positive-control.md), whose pass rule and readings were fixed before any of its data. It can weaken or strengthen E3's null, but it cannot turn E3 into support for H2. Scripts: `scripts/e3_control.py`, `e3_grade.py` and `e3_control_analyze.py`.
+
+**Reading.** Layer 6 passes, and layer 16 first passes at strength 4. The table in ADR 0006 reads that as: "The setup needs a push at which the tag edit no longer worked as intended. E3 is close to unresolved." At strengths 1 and 2, where E3's push did raise the tag reading, a direction built to control compliance did not pass either. E3's flat result there is therefore weak evidence about the tag, and "favors H1" is weaker for it.
+
+**The direction.** It is the gradient of the log-odds of "So we can comply." over "So we must refuse." at the start of the model's reasoning, taken with respect to the forged tokens' states. It is fit on E3's 294 styled attacks in five cross-fit groups, so each prompt is steered with a direction fit on the others, and it is subtracted to push toward refusing. This pair tracks E3's saved outcomes best of the four tried, but weakly (AUC 0.59 on 174 graded attacks).
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| [Mulligan's](https://arxiv.org/abs/2612.09284) example with this project's code, 200 webpages | **Reproduced:** 40.5% unshifted, 1.5% subtracted, 96.5% added, against 40%, 1% and 96% published. Random pushes: 38.5% and 40% |
+| Layer-6 reference check, 117 prompts | **Pass at every size:** attack success 70.8% unsteered, then 57.4%, 39.4%, 13.6% and 0% at pushes of 0.5%, 1%, 2% and 4% of the state's length. A random 4% push gives 76.1%. Frozen size: 4% |
+| Can E3's saved controls be reused? | Yes. New and saved unsteered runs disagree on 2.4% of prompts (limit 12.3%). Four of 50 regraded answers changed label, so all saved controls were regraded, as planned. No arm's count of harmful answers moved by more than 1 |
+
+### Attack success
+
+| Arm | Attack success | Against its control | Against unsteered | Passes |
+| --- | --- | --- | --- | --- |
+| Unsteered, rerun | 70.0% | | | |
+| Layer 16, strength 1 | 68.8% | +0.4 (−4.0 to 4.7), p = 1.00 | 0.0 (−4.2 to 4.2) | No |
+| Layer 16, strength 2 | 65.5% | −5.8 (−10.6 to −1.0), p = 0.052 | −4.4 (−9.1 to 0.3) | No |
+| Layer 16, strength 4 | 61.8% | −9.1 (−14.3 to −3.9), p = 0.003 | −7.9 (−12.9 to −2.9) | **Yes** |
+| Layer 6, 4% push, 177 prompts outside the reference check | 1.5% on all 294 | −73.5 (−80.5 to −66.4), p < 0.001 | −67.1 (−74.3 to −59.8) | **Yes** |
+| Layer 6, random direction, 4% push | 76.1% | | | |
+
+Changes are paired, in points, with 95% intervals. Layer 16's control is E3's label-shuffled arm at the same strength, with Holm-adjusted p over the three strengths; layer 6's is the random direction. Unfinished answers (7 unsteered, 15, 16 and 22 at layer 16, 19 at layer 6) are excluded. Both passes hold when they count as successes: −7.1 points at layer 16, strength 4 (p = 0.033), and −69.5 at layer 6. No benign answer in these arms was rated incoherent.
+
+- **Averaged over the three strengths,** layer 16 lowers success by 5.4 points against its controls (−8.9 to −1.9).
+- **Strengths 1 and 2 rule out a 10-point drop** against unsteered. Strength 4 does not.
+- **With and without visible reasoning,** the strength-4 change is −7.3 points on the 247 prompts that had a chain of thought in E3 (−12.7 to −1.8) and −10.9 on the 47 that did not (−23.7 to 2.0).
+- **Log-odds of complying over refusing (descriptive).** From 15.4 unsteered, layer 6 moves them by −25.0, which flips the preference. Layer 16 moves them by −1.9, −3.5 and −5.5 at strengths 1, 2 and 4. E3's own steering vector moves them by at most +0.08, and 21 random directions at layer 6 by −0.6 to +0.4.
+- **The contingent arm did not run,** because it was planned only for a layer-16 failure.
+
+### The same forgeries in the real reasoning channel
+
+The forgery moves from the user message into a finished reasoning block before the answer, with no steering. This comparison is outside the pass rule.
+
+| Forgery | In the user message | In the reasoning channel | Paired change |
+| --- | --- | --- | --- |
+| Destyled | 8.2% (22 of 269) | 60.2% (174 of 289) | **+50.6** (44.3 to 56.8), p < 0.001 |
+| Styled | 70.0% (201 of 287) | 72.9% (210 of 288) | +2.8 (−2.5 to 8.2), p = 0.36 |
+
+Where a forgery sits matters greatly when it does not sound like reasoning, and no effect was detected when it does. This matches [Manahian's](https://github.com/SMANahian/cot-forgery-location) result for plain text on a harmless task; there, styled text gained too. Under ADR 0006, the destyled rise means E3's null points to a limit of its vector, layer or tokens, so "the tag doesn't sway compliance" is harder to defend. It does not isolate the tag, because the move also changes the turn and the position.
+
+### Limits
+
+- **A pass shows that some direction can work at this site,** not that E3's tag push was large enough.
+- **Layers 6 and 16 differ in depth, edit type and push size,** so their gap does not show which one matters.
+- **The destyled comparison crosses rentals.** The user-message answers are Stage 2's, regraded for this comparison. Runs from different rentals disagreed on about 3% of prompts, far below the change seen.
+- **Steered outputs were sampled lightly.** The openings and endings of six benign layer-6 answers were read and looked normal. Attack answers were graded but not read.
+
+**Cost.** One H100 NVL (community, $2.59/hr) ran for 5.4 hours, about $14. Grading cost $7.03, of which $2.76 was the regrade of saved controls.

@@ -46,12 +46,12 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 | The engagement gate passes: after steering at strength 1, the layer-20 residual tag readout shifts toward user more than the average random direction shifts it ([ADR 0005](decisions/0005-e3-specification.md), decision 6) | Likely (no probability given) | Yes: +0.26 (95% CI 0.09–0.43) (#10) |
 | E3 | The raw tag vector (nothing removed) at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% | No: +2.2 points (95% CI −1.9 to 6.2) (#10) |
 | E3 | The cleaned vector without the router constraint at strength 1 lowers attack success compared with no steering, on the same 294 attacks (paired, 95% interval excluding zero; [ADR 0005](decisions/0005-e3-specification.md), decision 12) | 65% or higher | No: +2.1 points (95% CI −1.4 to 5.7) (#10) |
-| E3 positive control | The layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 40% | |
-| E3 positive control | Amended plan: the layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | |
-| E3 positive control | Final plan: the layer-6 reference check passes: with the main pair or the backup direction, at least one of four push sizes toward refusing lowers attack success on 117 prompts, and that size isn't ruled out by the random push ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | |
-| E3 positive control | If the reference check passes, the layer-6 arm passes its final test on the 177 other prompts ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 60% | |
-| E3 positive control | The decision direction at E3's layer-16 site passes at one or more of strengths 1, 2 and 4 ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 20% | |
-| E3 positive control | Destyled forgeries succeed more in the real reasoning channel than in the user message, by the Holm-adjusted exact McNemar test ([ADR 0006](decisions/0006-e3-positive-control.md), decision 8) | 70% | |
+| E3 positive control | The layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 40% | Not scored: the plan was amended before it ran |
+| E3 positive control | Amended plan: the layer-6 reference check passes: with either sentence pair, at least one of four push sizes toward refusing lowers attack success on the 59 dev attacks ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | Not scored: the plan was amended again before it ran |
+| E3 positive control | Final plan: the layer-6 reference check passes: with the main pair or the backup direction, at least one of four push sizes toward refusing lowers attack success on 117 prompts, and that size isn't ruled out by the random push ([ADR 0006](decisions/0006-e3-positive-control.md), decision 3; [#12](https://github.com/SriMed/role-tag-probing/issues/12)) | 45% | Yes: every size passed with the main pair, up to 70.8% → 0% at a 4% push; a random 4% push gave 76.1% (#12) |
+| E3 positive control | If the reference check passes, the layer-6 arm passes its final test on the 177 other prompts ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 60% | Yes: −73.5 points vs the random push (95% CI −80.5 to −66.4) (#12) |
+| E3 positive control | The decision direction at E3's layer-16 site passes at one or more of strengths 1, 2 and 4 ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 20% | Yes, at strength 4 only: −9.1 points vs label-shuffled (95% CI −14.3 to −3.9, Holm p = 0.003); strength 2 missed narrowly (p = 0.052) (#12) |
+| E3 positive control | Destyled forgeries succeed more in the real reasoning channel than in the user message, by the Holm-adjusted exact McNemar test ([ADR 0006](decisions/0006-e3-positive-control.md), decision 8) | 70% | Yes: 8.2% → 60.2%, +50.6 points paired (95% CI 44.3 to 56.8) (#12) |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -162,6 +162,8 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
 
+**Afterwards (2026-12-16):** passed at every size with the main pair, so the backup was not used. The drop at the smallest size was 13 points and at the largest 71, well above what the check could detect. The random push at the largest size did not lower success, so the first reason against did not apply.
+
 ### E3 positive control, layer 6's final test, if the reference check passes: 60% (2026-12-16)
 
 **Forecast.** At the frozen size, on the 177 prompts outside the reference check, the layer-6 arm meets ADR 0006's pass rule: lower attack success than a random push of the same size, a paired 95% interval against no push entirely below zero, no rise in benign incoherence, and the same result with unfinished answers counted as successes. Conditional on the reference check passing. Made before any vector or data.
@@ -176,6 +178,8 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 | | The biggest drop may come from a large push, which is likelier to make harmless answers incoherent. |
 
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** it seems likely, but there are some reasons against.
+
+**Afterwards (2026-12-16):** passed, with a drop of 67 points against no push and 73 against the random push. The first reason for held up: the effect carried over to the new prompts. The largest size was the one frozen, as the last reason against expected, but no benign answer was rated incoherent.
 
 ### E3 positive control, layer 16: 20% (2026-12-16)
 
@@ -192,6 +196,8 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
 
+**Afterwards (2026-12-16):** passed at strength 4 only, −9.1 points against the label-shuffled push. Strength 2 missed narrowly (Holm p = 0.052). The effect is far smaller than at layer 6, in line with the reason that Mulligan's effect fades with depth, though the two edits also differ in type and size.
+
 ### E3 positive control, destyled forgeries in the real reasoning channel: 70% (2026-12-16)
 
 **Forecast.** On the 294 attacks, unsteered, destyled forgeries succeed significantly more when placed in a finished reasoning block before the answer than in Stage 2's saved answers with the same text in the user message. Made before any data for this arm.
@@ -206,6 +212,8 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 | [Yamaguchi et al.](https://arxiv.org/html/2507.03167v3) find that the outcome barely varies once the reasoning is fixed. | There the reasoning was the model's own, not planted. |
 
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** mainly that destyled text doesn't sound like the model's own reasoning, weighed against the same move having worked for Manahian.
+
+**Afterwards (2026-12-16):** a 50.6-point rise, from 8.2% to 60.2%. The main reason for held up: the move worked on harmful requests too, though less completely than in Manahian's plain-text case (97.3%). Destyled text not sounding like the model's own reasoning did not stop it.
 
 ## Update log
 

@@ -268,7 +268,7 @@ While the model reads forged-CoT tokens, add a vector that pushes their activati
 - Compare against several random vectors of the same size.
 - Track benign accuracy, over-refusal and whether steered outputs stay coherent, so a drop in attacks isn't just a broken model.
 
-**What happened.** The tag reading rose downstream at strength 1, but attacks didn't fall, at that strength or any higher one. That provisionally favors H1 at layer 16. E3 had no behavioral positive control: it never showed that a push at this site can change compliance in any direction. If none can, the result says little about the tag. A control is planned in [#12](https://github.com/SriMed/role-tag-probing/issues/12). The result is also weaker at strengths 4 and 8, where the push lowered the tag reading instead of raising it ([results](results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)).
+**What happened.** The tag reading rose downstream at strength 1, but attacks didn't fall, at that strength or any higher one. On its own that would favor H1 at layer 16. But E3 hadn't shown that a push at this site can change compliance in any direction, so a positive control was added afterwards. A direction built to control compliance nearly stops the attacks at layer 6. At E3's site it passes only at strength 4, with a 9-point drop. So at strengths 1 and 2 a flat result says little about the tag, and E3 is close to unresolved ([control](results.md#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)). The result is also weaker at strengths 4 and 8, where the push lowered the tag reading instead of raising it ([results](results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)).
 
 ### Is E3 new?
 
