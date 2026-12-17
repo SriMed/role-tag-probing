@@ -1,6 +1,6 @@
 # ADR 0007: Three checks on saved data before any new experiment
 
-- **Status:** checks [A](../results.md#saved-data-check-a-the-tag-gap-predicts-success-but-not-because-of-the-tag-exploratory) and [B](../results.md#saved-data-check-b-a-text-filter-beats-the-perceived-role-probe-on-reworded-forgeries-exploratory) run 2026-12-16. Check C is a draft and has not run; its forecast comes first.
+- **Status:** all three checks run 2026-12-16, each after its forecast: [A](../results.md#saved-data-check-a-the-tag-gap-predicts-success-but-not-because-of-the-tag-exploratory), [B](../results.md#saved-data-check-b-a-text-filter-beats-the-perceived-role-probe-on-reworded-forgeries-exploratory) and [C](../results.md#saved-data-check-c-the-rise-under-random-pushes-is-not-confirmed-exploratory).
 - **Timing:** designed after every outcome it uses was graded and reported. All results will be exploratory.
 - **Cost:** CPU only, on saved activations, answers and grades. No GPU and no paid calls.
 - **Issue:** not opened yet.

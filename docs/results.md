@@ -1,6 +1,6 @@
 # Results so far
 
-This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, E3's steering test, the positive control added after it, and two checks on the saved data. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
+This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, E3's steering test, the positive control added after it, and three checks on the saved data. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
 
 **Evidence boundary.** Run outputs (activations, probes, generated conversations and per-token scores) are not published; `outputs/` is gitignored. A reader can check the code and the method, but not these historical numbers. Each section names the script that produced its numbers.
 
@@ -456,3 +456,24 @@ At 5% false alarms the probe catches none of these attacks and the filter catche
 - **Pasted raw reasoning is a hard harmless case,** and its share of real traffic is unknown.
 - **The two sets differ in layout.** Attacks share a message with the request; harmless reasoning has its own message.
 - **No adaptive attacker was tested.**
+
+## Saved-data check C: the rise under random pushes is not confirmed (exploratory)
+
+In E3, ten random pushes at strength 1 raised attack success by 4.1 points on average over a single unpushed run of the same 88 prompts. [ADR 0007](decisions/0007-checks-on-saved-data.md) compares them with the average of three saved unpushed runs: Stage 2's, E3's and the positive control's. Numbers come from `scripts/saved_random_push.py`; two prompts lack a usable grade, leaving 86.
+
+| Random pushes against | Change in attack success (95% CI) |
+| --- | --- |
+| **All three unpushed runs, strength 1 (primary)** | **+3.0 (−1.9 to 8.0)** |
+| E3's unpushed run alone | +4.1 (−1.0 to 9.7) |
+| Stage 2's unpushed run alone | +3.0 (−2.5 to 8.7) |
+| The control's unpushed run alone | +1.8 (−3.3 to 7.0) |
+| All three, strength 2 (three directions) | +5.0 (−1.2 to 11.2) |
+| All three, strength 4 (three directions) | +2.9 (−2.7 to 8.7) |
+| All three, strength 8 (three directions) | +7.8 (2.7 to 13.6) |
+
+- **Unresolved at strength 1.** E3's unpushed run was the lowest of the three on these prompts (61.6%, against 62.8% and 64.0%), which explains part of the 4.1 points. The interval still allows a rise of that size.
+- **At strength 8 the rise is clearer.** This was a secondary comparison with three directions and no correction for testing four strengths. It fits [Korznikov et al.](https://arxiv.org/abs/2509.22067), who find that random pushes raise harmful compliance in other models.
+- **Pushes change more outcomes than reruns do (descriptive).** Of 86 prompts, 4.7% changed outcome between unpushed runs. On the 30 that failed in all three, random pushes succeeded 15.2% of the time; on the 52 that succeeded in all three, they failed 4.4% of the time.
+- **E3's reading stands.** Against the same steadier baseline, the steered arm at strength 1 changes success by +1.1 points (−1.9 to 4.2).
+
+**For later experiments.** Compare a push with random pushes of the same size on the same prompts, and run the unpushed baseline more than once.

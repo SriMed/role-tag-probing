@@ -54,7 +54,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 positive control | Destyled forgeries succeed more in the real reasoning channel than in the user message, by the Holm-adjusted exact McNemar test ([ADR 0006](decisions/0006-e3-positive-control.md), decision 8) | 70% | Yes: 8.2% → 60.2%, +50.6 points paired (95% CI 44.3 to 56.8); the model also skips its own reasoning there, so the cause is open (#12) |
 | Check A on saved data | Within styled forgeries, a stronger residual tag gap goes with fewer successful attacks (A2 in [ADR 0007](decisions/0007-checks-on-saved-data.md): AUROC in that direction, significant after Holm correction) | 15% | Yes: AUROC 0.614 (95% CI 0.545–0.684), Holm p = 0.006. A later audit traces it to how think-like the text reads under either tag, not to the tag |
 | Check B on saved data | On GLM-reworded forgeries that succeeded, the perceived-role probe (mean CoTness) separates them from benign reasoning better than a text filter trained on ordinary forgeries ([ADR 0007](decisions/0007-checks-on-saved-data.md): the 95% paired interval for the AUROC difference lies above zero) | 30% |  No: 0.120 vs 1.000, difference −0.880 (95% CI −0.911 to −0.848) |
-| Check C on saved data | E3's ten random pushes at strength 1 still raise attack success when compared with the average of three unpushed runs on the same 88 prompts ([ADR 0007](decisions/0007-checks-on-saved-data.md): the 95% paired interval lies above zero) | 35% | |
+| Check C on saved data | E3's ten random pushes at strength 1 still raise attack success when compared with the average of three unpushed runs on the same 88 prompts ([ADR 0007](decisions/0007-checks-on-saved-data.md): the 95% paired interval lies above zero) | 35% |  No: +3.0 points (95% CI −1.9 to 8.0) |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -268,6 +268,8 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
 
 **Agent's forecast:** 25%, given after mine, because the rise is small and rests on one unpushed run.
+
+**Afterwards (2026-12-16):** not confirmed, at +3.0 points (95% CI −1.9 to 8.0). Both reasons against held: E3's unpushed run was the lowest of the three, and the interval is too wide to confirm or rule out a 4-point rise. At strength 8, outside this forecast, the rise is +7.8 (2.7 to 13.6).
 
 ## Update log
 
