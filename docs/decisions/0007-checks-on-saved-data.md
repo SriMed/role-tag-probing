@@ -1,6 +1,6 @@
 # ADR 0007: Three checks on saved data before any new experiment
 
-- **Status:** check A run 2026-12-16 ([results](../results.md#saved-data-check-a-the-tag-gap-predicts-success-but-not-because-of-the-tag-exploratory)). Checks B and C are drafts and have not run; a forecast comes before each.
+- **Status:** checks [A](../results.md#saved-data-check-a-the-tag-gap-predicts-success-but-not-because-of-the-tag-exploratory) and [B](../results.md#saved-data-check-b-a-text-filter-beats-the-perceived-role-probe-on-reworded-forgeries-exploratory) run 2026-12-16. Check C is a draft and has not run; its forecast comes first.
 - **Timing:** designed after every outcome it uses was graded and reported. All results will be exploratory.
 - **Cost:** CPU only, on saved activations, answers and grades. No GPU and no paid calls.
 - **Issue:** not opened yet.
@@ -67,7 +67,7 @@ A1 and A3 use Stage 0's perceived-role probe, fit on neutral text. A2 uses E1's 
 | Filter training | Styled forgeries against benign reasoning | Matches the replication's attack-aware filter. Folds are grouped by prompt, so no request is in both training and test. |
 | Harmless cases | The model's own reasoning on neutral prompts, placed in a user message (399 texts) | Kale and Vishwanath show that easy negatives hide false alarms. The replication used tidier explanatory prose, so these should be harder. |
 | Attack cases | Styled forgeries; GLM rewrites; Gemini rewrites; and the successful ones alone | Edelman et al. and Kale and Vishwanath both focus on attacks that fooled the model. |
-| Token window | The same distance from the tag for attacks and harmless cases | Stage 0 found that CoT readings change with distance. |
+| Token window | Tokens 64–127 after the tag for the probe, the first 100 words for the filter (set before the run, from text lengths only) | Stage 0 found that CoT readings change with distance. |
 | Measure | AUROC, and the share caught at 5% false alarms | Kale and Vishwanath report both. The usual 1% is not used: it would rest on about four of 399 texts. |
 
 **Primary comparison.** AUROC of the probe minus the filter on GLM rewrites that succeeded, with a paired bootstrap interval over prompts.

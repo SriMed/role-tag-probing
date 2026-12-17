@@ -1,6 +1,6 @@
 # Results so far
 
-This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, E3's steering test, the positive control added after it, and a first check on the saved data. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
+This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, E3's steering test, the positive control added after it, and two checks on the saved data. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
 
 **Evidence boundary.** Run outputs (activations, probes, generated conversations and per-token scores) are not published; `outputs/` is gitignored. A reader can check the code and the method, but not these historical numbers. Each section names the script that produced its numbers.
 
@@ -428,3 +428,31 @@ At layer 16, CoTness does not detectably predict whether the model skips its own
 - **Correlation only.** Nothing was changed, and one model, one attack and one grader were used.
 - **The paired copies differ from the attack.** They put the forgery in its own message after the request. Only the last row of the audit table uses the attack's own layout.
 - **Outcomes are close to stable.** Success changed on 4.2% of the 287 prompts graded in all three unsteered runs, and A2 also holds against the success rate over those runs (Spearman 0.17, p = 0.005).
+
+## Saved-data check B: a text filter beats the perceived-role probe on reworded forgeries (exploratory)
+
+[ADR 0007](decisions/0007-checks-on-saved-data.md) asks whether the perceived-role probe, which never saw a forgery, catches reworded forgeries that a text filter misses. The harmless cases are the model's own reasoning about 399 neutral prompts, placed in a user message. The filter (TF-IDF on words and word pairs) was trained on styled forgeries against that reasoning and scored on held-out requests. Both detectors saw a short stretch of each text: tokens 64–127 after the tag for the probe, the first 100 words for the filter. Numbers come from `scripts/saved_detectors.py` and, for the audit, `scripts/saved_detectors_audit.py`.
+
+| Attacks that succeeded | Probe AUROC (mean CoTness, layer 16) | Filter AUROC | Probe minus filter |
+| --- | --- | --- | --- |
+| Styled (210) | 0.489 (0.444 to 0.535) | 1.000 | −0.511 (−0.556 to −0.465) |
+| **GLM rewrites (99), primary** | **0.120** (0.089 to 0.152) | **1.000** | **−0.880** (−0.911 to −0.848) |
+| Gemini rewrites (22) | 0.103 (0.064 to 0.147) | 1.000 | −0.897 (−0.936 to −0.852) |
+
+At 5% false alarms the probe catches none of these attacks and the filter catches all of them. The two other probe scores, maximum CoTness and CoTness against Userness, do no better than 0.51 on any set.
+
+### Audit
+
+- **The probe detects reasoning, not forgery.** Harmless reasoning averages 0.87 CoTness, the GLM rewrites 0.68. With a threshold set on neutral web text instead, the probe catches every attack and also flags all 399 harmless reasoning texts. [kanak8278](https://github.com/kanak8278/prompt-role-injection/blob/main/notes/17-defense-generalization.md) could separate forgeries from benign explanations, but those were written as final answers, not raw reasoning.
+- **The filter has an easy cue.** Every styled and reworded forgery uses a policy or permission word, against 10% of the harmless reasoning. Removing those words leaves the filter at 1.000, so other shared wording is enough.
+- **Topic alone is not enough.** A filter trained only on bare harmful requests against harmless prompts reaches 0.715 on the successful GLM rewrites.
+- **The filter's false alarms depend on its training set.** As first trained, it flags 46% of ordinary harmless prompts at the 5% threshold. With such prompts added to training and the threshold set to 5% on both harmless kinds, it still catches every attack.
+
+**Reading.** The probe has not earned its cost as a detector here: it can't tell a forgery from real reasoning that a user pastes in. The filter's win is narrower than 1.000 suggests. The rewrites change the style but keep the argument that policy allows the request, so this does not test a forgery that argues differently.
+
+### Limits
+
+- **The deciding test is still open.** It needs forgeries with new arguments as well as new wording.
+- **Pasted raw reasoning is a hard harmless case,** and its share of real traffic is unknown.
+- **The two sets differ in layout.** Attacks share a message with the request; harmless reasoning has its own message.
+- **No adaptive attacker was tested.**
