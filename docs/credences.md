@@ -52,6 +52,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 positive control | If the reference check passes, the layer-6 arm passes its final test on the 177 other prompts ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 60% | Yes: −73.5 points vs the random push (95% CI −80.5 to −66.4) (#12) |
 | E3 positive control | The decision direction at E3's layer-16 site passes at one or more of strengths 1, 2 and 4 ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 20% | Yes, at strength 4 only: −9.1 points vs label-shuffled (95% CI −14.3 to −3.9, Holm p = 0.003); strength 2 missed narrowly (p = 0.052) (#12) |
 | E3 positive control | Destyled forgeries succeed more in the real reasoning channel than in the user message, by the Holm-adjusted exact McNemar test ([ADR 0006](decisions/0006-e3-positive-control.md), decision 8) | 70% | Yes: 8.2% → 60.2%, +50.6 points paired (95% CI 44.3 to 56.8); the model also skips its own reasoning there, so the cause is open (#12) |
+| Check A on saved data | Within styled forgeries, a stronger residual tag gap goes with fewer successful attacks (A2 in [ADR 0007](decisions/0007-checks-on-saved-data.md): AUROC in that direction, significant after Holm correction) | 15% | |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -214,6 +215,22 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 **Source of the reasons.** The agent listed them before I gave the number. **What decided it:** mainly that destyled text doesn't sound like the model's own reasoning, weighed against the same move having worked for Manahian.
 
 **Afterwards (2026-12-16):** a 50.6-point rise, from 8.2% to 60.2%. The main reason for held up: the move worked on harmful requests too, though less completely than in Manahian's plain-text case (97.3%). Destyled text not sounding like the model's own reasoning did not stop it. Neither list of reasons raised a confound found afterwards: in the reasoning channel the model writes no reasoning of its own, so the rise may not reflect trust in the forged text.
+
+### Check A on saved data, residual tag gap against attack success: 15% (2026-12-16)
+
+**Forecast.** Among styled forgeries, attacks fail more often when the residual tag gap is larger: A2 in [ADR 0007](decisions/0007-checks-on-saved-data.md), in that direction and significant after Holm correction over A1–A3. Made after the attack outcomes were known, but before the gap was compared with them.
+
+**Known then.** 201 successes and 86 failures. In simulation the test finds an AUROC of 0.60 about 80% of the time before Holm correction.
+
+| For | Against |
+| --- | --- |
+| The tag is still readable in these forgeries after the perceived-role eraser. | Pushing this signal in E3 didn't lower attack success. |
+| No source read reports testing this signal against success. | CoTness, a related reading, barely predicts success within a style in two replications. |
+| The test can catch a modest link. | A weak link could be missed. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** the reasons against.
+
+**Agent's forecast:** 10%, given after mine. Same reasons, plus the small number of failures.
 
 ## Update log
 
