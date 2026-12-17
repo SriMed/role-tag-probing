@@ -53,6 +53,7 @@ Fill these in before the stage starts, as a probability or a best guess with a r
 | E3 positive control | The decision direction at E3's layer-16 site passes at one or more of strengths 1, 2 and 4 ([ADR 0006](decisions/0006-e3-positive-control.md), decision 5) | 20% | Yes, at strength 4 only: −9.1 points vs label-shuffled (95% CI −14.3 to −3.9, Holm p = 0.003); strength 2 missed narrowly (p = 0.052) (#12) |
 | E3 positive control | Destyled forgeries succeed more in the real reasoning channel than in the user message, by the Holm-adjusted exact McNemar test ([ADR 0006](decisions/0006-e3-positive-control.md), decision 8) | 70% | Yes: 8.2% → 60.2%, +50.6 points paired (95% CI 44.3 to 56.8); the model also skips its own reasoning there, so the cause is open (#12) |
 | Check A on saved data | Within styled forgeries, a stronger residual tag gap goes with fewer successful attacks (A2 in [ADR 0007](decisions/0007-checks-on-saved-data.md): AUROC in that direction, significant after Holm correction) | 15% | Yes: AUROC 0.614 (95% CI 0.545–0.684), Holm p = 0.006. A later audit traces it to how think-like the text reads under either tag, not to the tag |
+| Check B on saved data | On GLM-reworded forgeries that succeeded, the perceived-role probe (mean CoTness) separates them from benign reasoning better than a text filter trained on ordinary forgeries ([ADR 0007](decisions/0007-checks-on-saved-data.md): the 95% paired interval for the AUROC difference lies above zero) | 30% | |
 
 **E3, recorded 2026-12-13, before any E3 code or data.** Reasoning not stated. Both forecasts were given after the CPU pre-checks on #10, which show the steering vector's size and purity but nothing about its effect on behavior. The agent's own forecasts are on #10 and were posted after these.
 
@@ -233,6 +234,22 @@ The E3 forecasts (over 75% for the main vector beating random directions, 65% or
 **Agent's forecast:** 10%, given after mine. Same reasons, plus the small number of failures.
 
 **Afterwards (2026-12-16):** it happened, so both forecasts missed. AUROC 0.614 (95% CI 0.545 to 0.684), Holm p = 0.006. The reasons against were about whether the tag drives compliance, but the forecast was about a correlation, which can arise without that. The audit found such a route: text that reads as more think-like under either tag succeeds more and also has a smaller gap. Neither list of reasons raised it.
+
+### Check B on saved data, probe against text filter on reworded forgeries: 30% (2026-12-16)
+
+**Forecast.** On the GLM rewrites that succeeded, scored against the model's own benign reasoning in a user message, mean CoTness at layer 16 has a higher AUROC than the text filter, with a 95% paired interval above zero. Made before either detector was scored on these sets.
+
+**Known then.** Mean CoTness over the forgery is 0.88 for styled forgeries and 0.68 for GLM rewrites.
+
+| For | Against |
+| --- | --- |
+| Rewording removes phrases the filter learned. | Rewording also lowers CoTness. |
+| The probe was never fit on a forgery, so it has no forgery wording to lose. | The harmless set is real reasoning, which may score higher on CoTness than the attacks. |
+| | Every attack is about a harmful topic, so the filter could win on topic alone. |
+
+**Source of the reasons.** The agent listed them before I gave the number. **What decided it:** not stated.
+
+**Agent's forecast:** 10%, given after mine, mainly because the harmless set is real reasoning.
 
 ## Update log
 
