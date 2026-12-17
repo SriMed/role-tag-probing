@@ -1,6 +1,6 @@
 # Future work
 
-GPU experiments are paused as of 2026-12-16. This page lists every open question the experiments left, and ranks the ones worth running next. The ranking is a proposal and has not been accepted. Nothing here is scheduled, and any run needs its own decision record, forecast and cost approval.
+GPU experiments are paused as of 2026-12-16. This page lists every open question the experiments left, and ranks the ones worth running next. On 2026-12-16 the researcher agreed to run the reasoning-channel control before the layer-6 push. The rest of the ranking is a proposal. Nothing here is scheduled, and any run needs its own decision record, forecast and cost approval.
 
 ## Quick hits
 
