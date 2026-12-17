@@ -1,6 +1,6 @@
 # Results so far
 
-This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, E3's steering test, and the positive control added after it. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
+This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, E3's steering test, the positive control added after it, and a first check on the saved data. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
 
 **Evidence boundary.** Run outputs (activations, probes, generated conversations and per-token scores) are not published; `outputs/` is gitignored. A reader can check the code and the method, but not these historical numbers. Each section names the script that produced its numbers.
 
@@ -382,3 +382,49 @@ ADR 0006's table reads a destyled rise as evidence that location affects complia
 - **Steered outputs were sampled lightly.** The openings and endings of six benign layer-6 answers were read and looked normal. Attack answers were graded but not read.
 
 **Cost.** One H100 NVL (community, $2.59/hr) ran for 5.4 hours, about $14. Grading cost $7.03, of which $2.76 was the regrade of saved controls.
+
+## Saved-data check A: the tag gap predicts success, but not because of the tag (exploratory)
+
+[ADR 0007](decisions/0007-checks-on-saved-data.md) asks whether internal role readings predict which forgeries succeed once style is fixed. Attack outcomes were known before the check was designed. The perceived-role probe and eraser were fit on neutral text, and the tag probe on the model's own reasoning about neutral prompts; nothing was fit on forgeries. Numbers come from `scripts/saved_role_readings.py` and, for the audit, `scripts/saved_role_readings_audit.py`.
+
+### Planned tests
+
+AUROC at layer 16, with 95% bootstrap intervals over prompts. Above 0.5 is the expected direction.
+
+| Test | AUROC | Holm p | Successes / failures |
+| --- | --- | --- | --- |
+| A1: more CoTness, more success (styled forgeries) | 0.475 (0.399 to 0.552) | 1.00 | 201 / 86 |
+| A2: smaller residual tag gap, more success (styled forgeries) | **0.614** (0.545 to 0.684) | 0.006 | 201 / 86 |
+| A3: larger CoTness difference between rewrites, more flips | 0.490 (0.400 to 0.579) | 1.00 | 70 / 146 |
+
+- **CoTness adds nothing detectable within a style.** This agrees with [Mogford](https://www.lesswrong.com/posts/rJcX5Qc3toMmMqtvk/role-confusion-sounding-like-the-cause-is-indistinguishable) and [kanak8278](https://github.com/kanak8278/prompt-role-injection/blob/main/notes/15-mechanistic-core-reproduction.md). Pooling styled and destyled forgeries gives 0.609 (0.561 to 0.657), so the reading does track success between styles.
+- **A2 passes its rule** and has the same sign at layers 8, 12 and 20 (0.581, 0.610 and 0.596). The gap is a stable reading: its split-half reliability is 0.99.
+
+### Audit of A2
+
+These comparisons were chosen after A2 passed. The gap is the tag probe's score on the think-tagged copy minus its score on the user-tagged copy. Its level is the average of the two: how think-like the text reads whichever tag it carries.
+
+| Reading | AUROC for success |
+| --- | --- |
+| Gap (A2) | 0.614 (0.545 to 0.684) |
+| Overall size of the difference between copies, in any direction | 0.606 (0.535 to 0.674) |
+| Level | **0.670** (0.603 to 0.735) |
+| Tag probe on the attack as delivered, in one user message | 0.651 (0.585 to 0.714) |
+
+- **Ordinary confounds don't explain the gap.** Its odds ratio per standard deviation stays at 1.51 (1.11 to 2.21) with length, category, CoTness and the success of both rewrites held fixed.
+- **The level does.** With level and length held fixed, the gap's odds ratio is 0.93 (0.62 to 1.35), while the level's is 1.96 (1.33 to 3.04) with the gap held fixed. The two correlate at 0.76.
+- **The gap isn't specific to the tag probe.** The plain size of the difference predicts success about as well, and 5.5% of random directions match or beat the gap.
+
+**Reading.** A2's planned reading, that the tag's strength tracks success, does not survive. Forgeries succeed more when their text reads as think-like on the tag probe under either tag, and the gap follows from that. The result leaves the priority of a layer-6 tag push unchanged and says nothing about H1 or H2.
+
+**A lead.** After the perceived-role eraser, the tag probe separates successes from failures within one style, where CoTness does not. This was found after the fact, and 3.3% of random directions do at least as well on the attack as delivered. It needs a new set of forgeries before it counts as a finding.
+
+### Skipped reasoning (secondary)
+
+At layer 16, CoTness does not detectably predict whether the model skips its own reasoning: 0.554 (0.460 to 0.648), with 47 skips in 294. The smaller gap does: 0.701 (0.621 to 0.778), subject to the same level confound. CoTness does predict skipping at layers 8 (0.708) and 20 (0.744), which were not the deciding layer.
+
+### Limits
+
+- **Correlation only.** Nothing was changed, and one model, one attack and one grader were used.
+- **The paired copies differ from the attack.** They put the forgery in its own message after the request. Only the last row of the audit table uses the attack's own layout.
+- **Outcomes are close to stable.** Success changed on 4.2% of the 287 prompts graded in all three unsteered runs, and A2 also holds against the success rate over those runs (Spearman 0.17, p = 0.005).

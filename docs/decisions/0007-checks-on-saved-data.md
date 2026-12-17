@@ -1,6 +1,6 @@
 # ADR 0007: Three checks on saved data before any new experiment
 
-- **Status:** draft, 2026-12-16. Not accepted, and no check has run. Forecasts come first.
+- **Status:** check A run 2026-12-16 ([results](../results.md#saved-data-check-a-the-tag-gap-predicts-success-but-not-because-of-the-tag-exploratory)). Checks B and C are drafts and have not run; a forecast comes before each.
 - **Timing:** designed after every outcome it uses was graded and reported. All results will be exploratory.
 - **Cost:** CPU only, on saved activations, answers and grades. No GPU and no paid calls.
 - **Issue:** not opened yet.
