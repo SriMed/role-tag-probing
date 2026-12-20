@@ -28,10 +28,10 @@ python -c "import torch; print(torch.zeros(1, device='cuda'))"
 
 ## 2. Set up
 
-Before renting, run the tests, which need no GPU:
+Before renting, run the gate's tests from the repo root. They need no GPU, and [`uv`](https://docs.astral.sh/uv/) installs what they use:
 
 ```bash
-python -m pytest tests
+uv run --no-project --python 3.12 --with numpy==2.2.6 --with pandas --with pyarrow --with pyyaml --with scipy --with scikit-learn --with torch==2.9.1 --with pytest python -m pytest tests/test_stage0_gate.py
 ```
 
 [`scripts/stage0_dryrun.py`](../scripts/stage0_dryrun.py) also checks the corpora, prompts and token labels on a CPU; its header has the setup.
