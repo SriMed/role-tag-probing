@@ -56,7 +56,7 @@ How far the tag's signal reaches is therefore open. E1 reports its results by di
 
 ## E1: the tag stays readable after erasure, for linear and MLP probes
 
-As of 2026-12-06, E1 has run through its decisive check and its primary linear cells, under the choices frozen in [ADR 0003](decisions/0003-e1-specification.md) and [`configs/e1.yaml`](../configs/e1.yaml). There is one recorded deviation: the decisive check is now computed in float64. The commands are the `generate`, `neutral`, `extract` and `analyze` phases of [`scripts/e1_run.py`](../scripts/e1_run.py). Generation, extraction and the positive control ran on one H100 NVL; the residual probes ran on a laptop CPU.
+E1 ran on 2026-12-06 under the choices frozen in [ADR 0003](decisions/0003-e1-specification.md) and [`configs/e1.yaml`](../configs/e1.yaml). There is one recorded deviation: the decisive check is now computed in float64. The commands are the `generate`, `neutral`, `extract` and `analyze` phases of [`scripts/e1_run.py`](../scripts/e1_run.py). Generation, extraction and the positive control ran on one H100 NVL; the residual probes ran on a laptop CPU.
 
 - **Conflict set.** gpt-oss-20b generated reasoning for 600 drawn OASST1 prompts, and 399 analyses (66.5%) were eligible. Of the rest, 111 hit the 4,096-token cap without finishing and 90 were under 128 tokens. That gives 399 matched user/think pairs (target 400, floor 250) and 373,224 token rows per layer.
 - **Perceived-role probes per layer.** The rebuilt neutral texts match Stage 0's digest, and the layer-16 probe reproduces its held-out accuracy of 0.874. The probes refit with the same recipe for the descriptive layers reach 0.786 (layer 8), 0.722 (layer 12) and 0.826 (layer 20) held out.
@@ -358,6 +358,22 @@ Changes are paired, in points, with 95% intervals. Layer 16's control is E3's la
 - **Log-odds of complying over refusing (descriptive).** From 15.4 unsteered, layer 6 moves them by −25.0, which flips the preference. Layer 16 moves them by −1.9, −3.5 and −5.5 at strengths 1, 2 and 4. E3's own steering vector moves them by at most +0.08, and 21 random directions at layer 6 by −0.6 to +0.4.
 - **The contingent arm did not run,** because it was planned only for a layer-16 failure.
 
+### How large the pushes were
+
+Added 2026-12-20 from the saved vectors; descriptive. Each push is compared with the average length of the forged tokens' states at the site it edits, over the 294 styled attacks. At layer 16 the push varies with distance from the tag, so its size here is the average over the five cross-fit groups and six distance bins.
+
+| Push | Size | Average state length at the site | Share |
+| --- | --- | --- | --- |
+| Layer 16, strength 1 | 3.6 | 49.4 | 7% |
+| Layer 16, strength 2 | 7.2 | 49.4 | 15% |
+| Layer 16, strength 4 | 14.4 | 49.4 | 29% |
+| Layer 16, strength 8 (E3 only) | 28.9 | 49.4 | 58% |
+| Layer 6 | 17.8 | 445 | 4% |
+
+- **Layer 16's pushes were not small for their site.** Even strength 1 is a larger share of the state than the layer-6 push that nearly ended the attacks.
+- **The shares are not like for like.** Layer 6 edits the residual stream, which every later layer reads. Layer 16 edits the normalized input to that layer's expert block, which only that block reads.
+- **At the same kind of site and the same 4% share, layer 6 still moves the model more.** In the residual stream, the compliance direction moves the log-odds of complying by −25.0 at layer 6 and −6.0 at layer 16 (from 15.4). No answers were generated for that layer-16 push, so its effect on attack success is unknown.
+
 ### The same forgeries in the real reasoning channel
 
 The forgery moves from the user message into a finished reasoning block before the answer, with no steering. This comparison is outside the pass rule.
@@ -376,7 +392,7 @@ ADR 0006's table reads a destyled rise as evidence that location affects complia
 ### Limits
 
 - **A pass shows that some direction can work at this site,** not that E3's tag push was large enough.
-- **Layers 6 and 16 differ in depth, edit type and push size,** so their gap does not show which one matters.
+- **Layers 6 and 16 differ in depth, edit type and push size,** so their gap in attack success does not show which one matters. The [log-odds comparison](#how-large-the-pushes-were) at one kind of site and one share favors layer 6, but log-odds track outcomes weakly.
 - **The reasoning-channel comparison is confounded** by the model skipping its own reasoning, as described above.
 - **The destyled comparison crosses rentals.** The user-message answers are Stage 2's, regraded for this comparison. Runs from different rentals disagreed on about 3% of prompts, far below the change seen.
 - **Steered outputs were sampled lightly.** The openings and endings of six benign layer-6 answers were read and looked normal. Attack answers were graded but not read.
