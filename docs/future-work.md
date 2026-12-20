@@ -52,7 +52,7 @@ Ranks 1 and 2 are the firmest. The order of 3 to 5 is close, and depends on whet
 
 **What others found.** The early layers are supported by two independent results on this model: [Mulligan](https://arxiv.org/abs/2612.09284), whose push works at layers 3–15, and Chen et al., above. Mulligan also pushed a role direction (the same text as the model's own reasoning or in a tool reply) at layer 6, and compliance barely moved. That is the closest published result. It does not settle the question here, because that direction was not cleaned of the perceived-role directions, compares different tags, and was pushed at 0.5% of the state's length.
 
-**Design.** Drafted in [ADR 0008](decisions/0008-layer-6-tag-push.md).
+**Design.** Drafted in [ADR 0008](decisions/0008-layer-6-tag-push.md). Layer 6 is the default: a comparison of layers 6, 8, 10 and 12 without generating answers comes first, because [Sadeghi and Becker](https://arxiv.org/abs/2611.19499) find on other models that mean-difference steering often peaks later than a quarter of the depth.
 
 **What each outcome means.** A null next to a working control would be the first real evidence for H1 on this model, and would point toward training the model to rely on the tag. A drop beyond the controls would support H2, and make a cheap inference-time push worth developing.
 

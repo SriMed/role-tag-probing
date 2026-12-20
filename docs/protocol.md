@@ -152,6 +152,10 @@ Eighteen arXiv abstracts were read. Dai's post, the Manahian and Guo write-ups a
 - **Read in full before the reasoning-channel control is designed:** [Brůna, Bridges and Ek](https://arxiv.org/abs/2609.29775) and [Ri, Panigrahi and Arora](https://arxiv.org/abs/2606.25013). Only their abstracts were read.
 - **Not found:** a test of CoT Forgery against these defenses, or of the same text in both places with the model's own reasoning held fixed. This is a limit of the search, not a novelty claim.
 
+**2026-12-18, one paper from outside a search.** [Sadeghi and Becker](https://arxiv.org/abs/2611.19499) (arXiv, 2026-11-14) compare directions for reading and steering on three other models. Read in part.
+
+- **Changed a design:** the layer comparison, vector choice and side-effect reporting in [ADR 0008](decisions/0008-layer-6-tag-push.md).
+
 **Earlier searches.** The citation lists from Semantic Scholar (33 papers) and OpenAlex (39) were screened by title and abstract on 2026-12-05. The three closest (Li et al., Yu et al., Edelman et al.) were read in full; the rest of the table rests on abstracts or search excerpts. Work that doesn't cite Ye et al. was found only through keyword searches. LessWrong was not searched systematically, so two posts from before the project began were missed until 2026-12-16, and no search was run between 2026-12-05 and E3's run on 2026-12-15. The 2026-12-16 search was a few web queries, not a full repeat of the citation screen.
 
 ## What the answer would mean for fixes
