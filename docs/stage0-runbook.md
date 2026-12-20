@@ -1,98 +1,56 @@
 # Stage 0 runbook: reproduce the perceived-role probes
 
-Goal, from the [protocol](protocol.md#30-hour-plan): retrain the perceived-role probes on gpt-oss-20b with the paper's recipe (Appendix G; [ADR 0001](decisions/0001-stage0-paper-recipe.md)) and confirm they separate tags on held-out neutral text. The commands below reproduce the original run-level gate. Run 3 cleared Stage 0 with the paper-aligned diagnostic in [ADR 0002](decisions/0002-stage0-partial-result.md). Nothing in this stage needs OpenRouter.
+This runbook retrains the perceived-role probes of [Ye, Cui and Hadfield-Menell](https://arxiv.org/abs/2603.12277) on gpt-oss-20b and checks them on held-out neutral text and on the model's own conversations. It has two parts, and the second needs the first's outputs:
 
-## Before you start
+- **[The gate](#3-run-the-gate) (run 2's recipe)** uses the paper's Appendix G with a filler control. It generates the conversations and fits the filler probes. In this project it passed the held-out check and **failed** the zero-shot check, because the authors don't use filler for gpt-oss.
+- **[The no-filler rescoring](#4-fit-the-no-filler-probes-e1-uses) (run 3's recipe)** fits the probes that cleared Stage 0 and that E1 uses.
 
-- Fill in the Stage 0 forecast in [credences.md](credences.md) before anything runs. The agent's prediction goes in the Stage 0 issue *after* yours, so neither of you sees the other's first. Each prediction states the expected result, the reasoning, and the result that would change course.
-- The gate rule below is frozen once the run starts.
-- Run the fixture tests for the gate's split, control and bootstrap logic (no GPU needed): `python -m pytest tests`.
+Expect the first gate to report a failure. [ADR 0001](decisions/0001-stage0-paper-recipe.md) and [ADR 0002](decisions/0002-stage0-partial-result.md) explain why the recipe changed, and the [results page](results.md#stage-0-reproducing-the-perceived-role-probes) has the numbers to compare against. Nothing here needs an API key.
 
-**Pre-rental review (standard before every GPU rental).** Do this with the agent before renting, and post the result in the stage's issue:
+## 1. Rent a GPU
 
-1. **Every paper-derived value is checked:** each number or method the run takes from the paper has a row in `references/notes.md` (local, gitignored) marked "matches" or "deviates" with an ADR or issue link. Any "unchecked" row blocks the rental. Runs 1 and 2 each lost a rental to a value that was checkable on CPU: the demo's simplifications, then a single-example bar and a filler control the authors don't use for gpt-oss.
-2. **Tests pass:** `python -m pytest tests`.
-3. **CPU dry run of everything that doesn't need the GPU:** `scripts/stage0_dryrun.py` (setup in its header). It streams the real corpora, builds every prompt with the real tokenizer, checks the labeller on a sample, and prints the token counts that set RAM, GPU memory and run time. Run 1's two on-pod failures (a scikit-learn incompatibility and the missing `zstandard`) were exactly this kind of failure.
-4. **Walk each GPU step and ask what fails, what it costs, and how the run limits the damage.** The table below is the Stage 0 answer.
-5. **Parallelize:** anything that doesn't need another step's result runs at the same time.
-6. **Size the pod from the dry run's numbers:** pick the card, RAM and disk, state the hourly price and expected total, then record the forecasts.
-7. **Agent context has room for the whole run:** if the session is close to compaction, the agent posts a handoff to the issue and the user runs `/compact` (the agent can't) or resumes fresh, before the pod is created. Compaction mid-run stalls work while the pod bills.
+**Card.** An NVIDIA Hopper card (H100 or H200) with at least 80GB of memory. The code loads a flash-attention 3 kernel that targets Hopper and fits probes with RAPIDS cuML, which needs an NVIDIA GPU. The A100, RTX PRO 6000 and AMD cards are untested.
 
-| Step | Failure | Containment |
-|---|---|---|
-| Setup | A dependency breaks on import | Pins in `stage0_setup.sh`; the setup script imports torch, transformers and cuML before finishing |
-| Model load, two processes | Both download the FA3 kernel at once and collide | Start the zero-shot process first; start the main run once it logs `model loaded` |
-| Extraction | GPU out of memory: upstream upcasts full-vocabulary logits to fp32 each batch | Batch 8 is about 8GB of logits, ~25GB peak, next to two 13GB model copies on an 80GB card |
-| Extraction | CPU out of memory | The dry run measured 34GB of activations, ~67GB peak; a 128GB pod leaves headroom |
-| Zero-shot | A kernel rejects padded batched generation | Falls back to one prompt at a time and logs it |
-| Zero-shot | Generations run long | 4,096-token cap; every raw generation saved to `zero_shot_raw.json` |
-| Zero-shot process crashes | The main run waits forever | It writes `zero_shot.failed`, and the main run stops on it; the wait also times out after 60 minutes |
-| Any hang | Pod bills while idle | Every process runs under `timeout`; poll the logs and terminate as soon as outputs are downloaded |
+**System RAM.** At least 128GB. The gate keeps four layers of activations in memory, about 34GB, and briefly twice that while filtering.
 
-**While running:** log in the Stage 0 issue anywhere setup stalled or a result looked fragile, since these are candidates for the next check. If one blocker resists about 30 minutes of debugging, stop and report what was tried and the options, rather than keep debugging alone.
+**Disk.** 60GB of container disk. It holds 13.8GB of model weights, 15–20GB of Python environment and caches, the repo and the outputs.
 
-## 1. Rent the box
+**Time and cost.** In this project, each run took 25–45 minutes of rental and cost $1.50–$2.60 at $3.19–$3.59 an hour (December 2026).
 
-A Hopper-class NVIDIA card (H100 or H200). The demo loads a flash-attention 3 kernel, which targets Hopper, and fits probes with RAPIDS cuML, which needs an NVIDIA GPU. So don't substitute an A100 (older generation), an RTX PRO 6000 (newer Blackwell generation) or AMD cards (MI300X and similar), even when they're cheaper or available. Also allow at least 128GB of system RAM. The gate script keeps four layers of activations for 250 texts × 5 tags × up to about 1,300 tokens in memory, about 30GB, and briefly twice that while filtering.
+The setup script assumes a root shell with CUDA 12, as on [RunPod](https://www.runpod.io/pricing)'s PyTorch template. Two problems seen there:
 
-**On RunPod.** These steps use [RunPod](https://www.runpod.io/pricing): it bills by the second, its template gives a container disk, a `/workspace` volume, JupyterLab and a browser terminal. `stage0_setup.sh` puts everything on the container disk under `/root`; `/workspace` is used only to move files in and out. Vast.ai is cheaper but is a marketplace of individual hosts, so you have to vet each machine yourself.
+- **Slow `/workspace`.** On some hosts it is a network filesystem, where `uv venv` hung and installs crawled. The setup script keeps everything on the container disk under `/root`.
+- **A card that looks healthy but isn't.** `nvidia-smi` can show an idle card while every CUDA call fails. Test it before setup, and change hosts if this fails:
 
-1. Add about $25 of credit. Stage 0 needs well under one GPU hour. Run 1 on 2026-12-02 took 44 minutes of pod time in total, about $2.60 on an H200: setup took about 2 minutes once the pins in `stage0_setup.sh` were in place, and one gate pass took 13 minutes. The rest was debugging and a diagnostic. Run 2 (paper recipe, same day) took about 25 minutes of pod time, about $1.50: 5 minutes of setup, a 16-minute gate pass, and the download. Run 3 (the zero-shot diagnostic, 2026-12-03) took about 35 minutes on an H100 NVL at $3.19/hr, about $1.86. That included roughly 10–15 minutes lost to the `/workspace` problem described under step 4, and a 15-minute script run.
-2. **Pods → Deploy**, then choose the **PyTorch** template (2.8.0 with CUDA 12.8 when written). The setup script builds its own environment, so the template's torch version doesn't matter.
-3. Pick the GPU. Search `H100`, open the **Available** tab, and allow Community Cloud in **Filter**. Take the first available card, in this order:
-
-   | Card | Community | Secure | Note |
-   | --- | --- | --- | --- |
-   | H100 PCIe | $1.99/hr | $2.89/hr | First choice |
-   | H100 NVL | $2.59/hr | $3.19/hr | 94GB VRAM, same chip family |
-   | H100 SXM | $2.69/hr | $4.39/hr | |
-   | H200 SXM | $3.59/hr | $5.29/hr | Last resort; the paper's card. Run 1 used Community at $3.59/hr on 2026-12-02 |
-
-   Prices are from RunPod's pricing page and deploy screen, checked 2026-12-01. Check the pod lists at least 128GB of RAM. If no Hopper card is free, wait and check back; capacity moves within hours.
-4. Expand **Storage**:
-   - **Container disk:** 60GB. It holds everything: 13.8GB of gpt-oss-20b weights, about 15–20GB of Python environment and caches, the repo and the outputs.
-   - **Volume disk:** 10GB at `/workspace`, used only to move files in and out. Pods are terminated in the same sitting, so nothing needs to persist.
-   - Leave **Network volume** off. It ties the pod to one data center, which makes a free H100 harder to find.
-   - **Why not `/workspace`:** on some Secure Cloud hosts it's a network FUSE filesystem (MooseFS, `mfs#…` in `mount`) even with no network volume. The image and upstream's `setup_python.sh` point the uv, pip and Hugging Face caches there. On MooseFS, `uv venv` hung on a lock and wheel installs crawled at about 15 MB/s. On the container disk the same host downloaded at about 117 MB/s, and setup took about 2 minutes (run 3, H100 NVL, US-KS-2, 2026-12-03). `stage0_setup.sh` now overrides those paths and stops if upstream's script still points at `/workspace`.
-5. Deploy. When the pod shows **Running**, **Connect → JupyterLab**.
-6. **Check the GPU before setup**, with the image's own torch: `python -c "import torch; print(torch.zeros(1, device='cuda'))"`. `nvidia-smi` alone isn't enough. On E1's first rental (2026-12-06, H200 Community), `nvidia-smi` showed an idle card, but every CUDA call failed with `cudaErrorDevicesUnavailable` and `nvidia-smi -q` reported `GPU Recovery Action: Reset`. That surfaced only after the 5-minute setup, when the model load failed. If the check fails, terminate the pod and rent another host; it can't be fixed from inside the container.
-
-**With the RunPod Claude Code plugin** (`runpod@runpod`, signed in through `/mcp`), the agent can do steps 1–5 itself: create the pod with a CUDA floor of 12.8, push the repo (about 50KB) and run commands through `exec-pod`, and terminate the pod. `exec-pod` waits at most 25 seconds per call, so start long steps with `nohup … > log 2>&1 &` and poll the log. Capacity filtered to exactly CUDA 12.8 can read "Out" while hosts with newer drivers (13.x) have stock; those run the 12.8 template fine. The agent asks before every create or terminate.
-
-Lessons from run 1 when the agent drives the pod:
-
-- **Move files with `runpodctl send` and `runpodctl receive`, not `exec-pod`.** `exec-pod` limits each argument to 4,096 characters, so pushing code through it meant chunking base64. `runpodctl` is preinstalled on RunPod pods and installs on a Mac with `brew install runpod/runpodctl/runpodctl`. Start `nohup runpodctl send FILE > send.log 2>&1 &` on the sending side, read the one-time code from the log, then run `runpodctl receive CODE` on the other side. It works in both directions and moved 859 kB in seconds. Check the archive's checksum on both ends.
-- **Record a PID file for every background job** (`nohup … & echo $! > job.pid`) and stop jobs with `kill $(cat job.pid)`. `pkill -f PATTERN` and `pgrep -f PATTERN` match the shell that runs them, so `pkill` killed its own shell (exit 143).
-- **GPU jobs can share the card, but CPU-heavy steps slow the others.** Two copies of gpt-oss-20b fit together on an H200. While the diagnostic's scikit-learn fits used about 16 cores, the gate's activation extraction slowed from about 2.5 to 17 seconds per batch. Cap threads with `OMP_NUM_THREADS=8` on CPU-bound jobs that share a pod.
-- **Download, verify, then terminate in the same sitting.** An idle H200 bills $3.59/hr, and with the pins in place a rebuild takes minutes.
+```bash
+python -c "import torch; print(torch.zeros(1, device='cuda'))"
+```
 
 ## 2. Set up
 
-The repo is private, so upload a snapshot rather than putting GitHub credentials on a rented machine. With the RunPod plugin, the agent sends it with `runpodctl send` (see above). By hand, on your laptop:
+Before renting, run the tests, which need no GPU:
 
 ```bash
-git archive --format=tar.gz -o ~/Desktop/role-tag-probing.tar.gz HEAD
+python -m pytest tests
 ```
 
-Drag the file into `/workspace` in JupyterLab's file browser, then open **File → New → Terminal** and unpack it onto the container disk:
+[`scripts/stage0_dryrun.py`](../scripts/stage0_dryrun.py) also checks the corpora, prompts and token labels on a CPU; its header has the setup.
+
+On the GPU machine, work inside `tmux` so that a dropped connection doesn't stop the run. Clone the repo:
 
 ```bash
-mkdir -p /root/role-tag-probing && tar -xzf /workspace/role-tag-probing.tar.gz --no-same-owner -C /root/role-tag-probing
-```
-
-Run everything below inside `tmux`, so a closed browser tab doesn't kill the run. If the tab closes, open a new terminal and run `tmux attach` to get back:
-
-```bash
-apt-get update && apt-get install -y tmux && tmux
+git clone https://github.com/SriMed/role-tag-probing /root/role-tag-probing
 ```
 
 ```bash
 cd /root/role-tag-probing && bash scripts/stage0_setup.sh
 ```
 
-This clones the upstream repo at a pinned commit into `/root/upstream`, keeps every cache under `/root`, runs its `setup_python.sh` with the project path fixed, transformers bumped to 5.9.0 (the newest v5 that still accepts upstream's `kernels` pin) and RAPIDS moved from the nonexistent 25.9 to 25.10, downloads the model weights in the background meanwhile, and prints the torch, transformers and cuML versions. If the flash-attention wheel or RAPIDS install fails, note the error in the run log before working around it.
+This clones the authors' repo at a pinned commit into `/root/upstream`, builds its Python environment with three version fixes (transformers 5.9.0, RAPIDS 25.10 and scikit-learn 1.7.2), and downloads the model weights. It prints the torch, transformers and cuML versions when it finishes.
 
 ## 3. Run the gate
+
+This is run 2's recipe, with the filler control.
 
 Run 1 (2026-12-02) also executed the upstream demo notebook as written. The paper-recipe gate doesn't need it, so skip it and save the GPU time.
 
@@ -132,21 +90,38 @@ Outputs, all gitignored, in `outputs/stage0/`:
 - `zero_shot.pt`: zero-shot activations at the candidate layers.
 - `probes.pkl`: the frozen 4-role and 5-role probes and the folds.
 
-## 4. After the run
+## 4. Fit the no-filler probes E1 uses
 
-First save the outputs and shut the pod down. The outputs are a few MB, so download them rather than keeping the pod:
+This step takes the gate's completed conversations and its train, dev and test split, fits probes with and without filler, and scores both on the same conversations:
 
 ```bash
-cd /root/role-tag-probing && tar -czf /workspace/stage0-results.tar.gz outputs/stage0
+cd /root/role-tag-probing && /root/upstream/.venv/bin/python scripts/stage0_diagnose_zs.py --upstream /root/upstream --run2 outputs/stage0 --out outputs/stage0-diag
 ```
 
-Download it with `runpodctl send` and `runpodctl receive` (see step 1), or in JupyterLab right-click `stage0-results.tar.gz` → **Download**. Unpack it under `outputs/`, which is gitignored. Keep `probes.pkl` with the run outputs. Stage 1 uses the saved no-filler layer-16 probe described in [ADR 0002](decisions/0002-stage0-partial-result.md). Then **Terminate** the pod in RunPod, not Stop. A stopped pod still bills its volume at $0.20/GB/month, and it may not get its GPU back on restart. Rebuilding takes a few minutes of setup, far cheaper than idle storage or an idle GPU. Check that the pod is gone and the credit balance has stopped falling.
+It took about 15 minutes on an H100 NVL. `outputs/stage0-diag/` then holds:
 
-- Copy the timing from `gate.json` into the protocol's compute estimate. It replaces the 15–20 GPU-hour guess.
-- Fill in the forecast's outcome and an update-log entry in [credences.md](credences.md).
-- **Pass:** go to Stage 1 (E1). Reuse the fitted probes and test split.
-- **Fail:** stop. Check the token counts per role in `gate.json`, which should be equal. Check the dev table for a layer or λ at the edge of the grid. For zero-shot, read `zero_shot_raw.json` to see why generations didn't complete. If it can't be fixed within the stage, write it up as a negative result, as the protocol's stopping rule says.
+- `diagnose_zs.json`: CoTness by layer, recipe and averaging method.
+- `zero_shot_probs_all.csv.gz`: every token's role probabilities.
+- `probes_e1_layer.pkl`: the layer-16 probes, with held-out accuracy and the shuffled-label control. E1 uses the no-filler one.
 
-## Not covered here
+This project's run gave 0.874 held-out accuracy (95% CI 0.843–0.901) and 0.693 CoTness (0.598–0.785), averaged per conversation. Regenerated conversations will differ, so the CoTness figure won't match exactly.
 
-The paper's conflict number (CoT-styled text under user tags still reads about 85% CoTness on gpt-oss-20b) is a natural next check, but it needs the conflict set that E1 builds, so it belongs to Stage 1. When building the matched pairs there, check that content tokens sit at identical absolute positions across the two tags. Header lengths differ by tag, and the demo pads on the left.
+## 5. Save the outputs and stop the rental
+
+The gate's and the rescoring's outputs are small. Archive them, download the archive, then terminate the machine rather than stopping it, since a stopped machine can still bill for storage:
+
+```bash
+cd /root/role-tag-probing && tar -czf /root/stage0-results.tar.gz outputs/stage0 outputs/stage0-diag
+```
+
+## If something fails
+
+| Symptom | What to check |
+| --- | --- |
+| A dependency breaks on import | The version pins in `scripts/stage0_setup.sh` |
+| Both processes try to download the attention kernel at once | Start the zero-shot process first, and the main run once it logs `model loaded` |
+| GPU out of memory during extraction | Batch 8 peaks at about 25GB, next to two 13GB copies of the model |
+| The main run waits for zero-shot outputs | It stops if `zero_shot.failed` appears, and times out after 60 minutes |
+| Token counts per role differ in `gate.json` | They should be equal; a difference means the labelling is wrong |
+| The chosen layer or λ sits at the edge of its grid | `dev_selection.csv`; widen the grid |
+| Few conversations complete | `zero_shot_raw.json` shows every generation and where it stopped |
