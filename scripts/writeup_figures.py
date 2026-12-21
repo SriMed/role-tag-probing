@@ -2,8 +2,8 @@
 
     forecasts  Every scored yes/no forecast in docs/credences.md, by its probability and whether it happened, plus
                the range forecasts against their outcomes. The numbers are copied from that file's forecast table.
-    method     Figure 1: E1 in three steps (pair, erase, ask again), ending in its layer-16 result, read from
-               outputs/e1/results.jsonl.
+    method     Figure 1: E1 in three steps (pair, erase, ask again), one row per eraser, with layer-16
+               results read from outputs/e1/.
 
 Usage:  uv run --no-project --with matplotlib python scripts/writeup_figures.py all
 """
@@ -19,8 +19,8 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
 
 FIG = Path("docs/figures")
 INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-GREY, GREY_BG = "#8a8a8a", "#f2f2f2"
-# Ink and grey only: blue, orange and aqua mean conditions in the result plots (scripts/lens_figures.py).
+GREY, GREY_BG, PURPLE = "#8a8a8a", "#f2f2f2", "#7a4fb0"
+# Ink and grey, plus purple for the MLP probe as in lens_figures.py: blue, orange and aqua mean conditions in the result plots (scripts/lens_figures.py).
 
 
 def save(fig, name):
@@ -125,15 +125,20 @@ def fig_forecasts():
 
 
 def fig_method():
-    """E1 in three steps, ending in its result. The result panel reads outputs/e1/results.jsonl."""
+    """E1 in three steps, with one row per eraser. Accuracies are read from outputs/e1/."""
     import json
 
     by = {}
     for line in Path("outputs/e1/results.jsonl").open():
         r = json.loads(line)
         by[r["key"]] = r
-    cells = [(label, by[f"conflict/L16/projection/primary (>=128)/{k}"]) for label, k in
-             (("Linear probe", "linear"), ("MLP probe", "mlp"))]
+    dose = json.loads(Path("outputs/e1/logs/audit_style_dose.json").read_text())
+    # (what was erased, how, cells by probe kind). LEACE here is the perceived-role eraser, fit on neutral text.
+    rows = [("Nothing", "baseline", lambda k: by[f"conflict/L16/none/primary (>=128)/{k}"]),
+            ("Probe directions", "projected out", lambda k: by[f"conflict/L16/projection/primary (>=128)/{k}"]),
+            ("Role, found by LEACE", "fit on neutral text", lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
+            ("Role, then style", "both by LEACE", lambda k: dose[f"L16/a1.0/tag/{k}"])]
+    probes = (("linear", INK, "o", "Linear probe", 0.15), ("mlp", PURPLE, "s", "MLP probe", -0.15))
 
     fig = plt.figure(figsize=(12, 3.4), dpi=150)
     ax = fig.add_axes([0, 0, 1, 1])
@@ -159,38 +164,36 @@ def fig_method():
     ax.annotate("", xy=(0.122, 0.27), xytext=(0.236, 0.27), arrowprops={"arrowstyle": "<->", "color": INK2, "lw": 1})
     ax.text(0.179, 0.22, "≥128 tokens from the tag", color=INK2, fontsize=8, ha="center", va="top")
 
-    ax.add_patch(FancyArrowPatch((0.27, 0.5), (0.31, 0.5), arrowstyle="-|>", mutation_scale=14, color=INK2, lw=1.5))
+    ax.add_patch(FancyArrowPatch((0.265, 0.5), (0.305, 0.5), arrowstyle="-|>", mutation_scale=14, color=INK2, lw=1.5))
 
-    # 2. Erase: a schematic layer-16 state with the perceived-role probe's directions removed.
-    heading(0.33, 2, "Erase the perceived-role directions")
-    for i in range(14):
-        erased = i in (2, 5, 8, 11)
-        ax.add_patch(FancyBboxPatch((0.335 + i * 0.016, 0.38), 0.011, 0.24, boxstyle="round,pad=0.002",
-                                    fc="white" if erased else "#bdbdbd", ec=INK2 if erased else "none",
-                                    lw=0.8, ls=(0, (2, 1.5))))
-
-    ax.add_patch(FancyArrowPatch((0.6, 0.5), (0.64, 0.5), arrowstyle="-|>", mutation_scale=14, color=INK2, lw=1.5))
-
-    # 3. Ask again: a fresh probe guesses which tag it was.
-    heading(0.66, 3, "Ask again: a fresh probe guesses the tag")
-    # Result: held-out accuracy against chance.
-    rx = fig.add_axes([0.75, 0.2, 0.23, 0.55])
-    for i, (label, c) in enumerate(cells):
-        r = c["real"]
-        rx.errorbar([r["acc"]], [i], xerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=INK,
-                    marker="o", ms=7, elinewidth=1.4, ls="none")
-        rx.text(r["ci_hi"] + 0.01, i, f"{r['acc']:.2f}", va="center", fontsize=9, color=INK)
-        k = c["control"]
-        rx.scatter([k["acc"]], [i], s=40, facecolor="white", edgecolor=GREY, lw=1.2, zorder=3)
+    # 2 and 3 share rows: what was erased, then what fresh probes still read.
+    heading(0.345, 2, "Erase")
+    heading(0.56, 3, "Ask again: a fresh probe guesses the tag")
+    rx = fig.add_axes([0.55, 0.22, 0.43, 0.55])
+    n = len(rows)
+    for i, (what, how, get) in enumerate(rows):
+        y0 = n - 1 - i
+        ya = 0.22 + 0.55 * (y0 + 0.5) / n
+        ax.text(0.335, ya + 0.022, what, color=INK, fontsize=9.5, va="center")
+        ax.text(0.335, ya - 0.035, how, color=INK2, fontsize=8, va="center")
+        ax.add_patch(FancyArrowPatch((0.49, ya), (0.535, ya), arrowstyle="-|>", mutation_scale=9, color=AXIS, lw=1.1))
+        for kind, color, marker, _, dy in probes:
+            r, k = get(kind)["real"], get(kind)["control"]
+            rx.errorbar([r["acc"]], [y0 + dy], xerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=color,
+                        marker=marker, ms=6, elinewidth=1.3, ls="none", markeredgecolor="white", zorder=3)
+            rx.text(r["ci_hi"] + 0.008, y0 + dy, f"{r['acc']:.2f}", va="center", fontsize=8, color=INK)
+            rx.scatter([k["acc"]], [y0 + dy], s=24, marker=marker, facecolor="white", edgecolor=GREY, lw=1.1, zorder=3)
     rx.axvline(0.5, color=INK2, lw=1)
-    rx.text(0.505, 1.45, "chance", color=INK2, fontsize=8)
-    rx.set_yticks([0, 1])
-    rx.set_yticklabels([c[0] for c in cells], fontsize=9, color=INK)
-    rx.set_ylim(-0.6, 1.7)
+    rx.text(0.495, n - 0.62, "chance", color=INK2, fontsize=8, ha="right", va="center")
+    rx.set_yticks([])
+    rx.set_ylim(-0.5, n - 0.5)
     rx.set_xlim(0.4, 1.0)
     rx.set_xlabel("Held-out accuracy, user vs reasoning copy", color=INK2, fontsize=8.5)
     style(rx)
-    rx.tick_params(left=False)
+    handles = [plt.Line2D([], [], color=c, marker=m, ls="none", ms=6, label=l) for _, c, m, l, _ in probes]
+    handles += [plt.Line2D([], [], color=GREY, marker="o", ls="none", ms=5, markerfacecolor="white",
+                           label="Label-swap control")]
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8, bbox_to_anchor=(0.765, -0.03))
     save(fig, "writeup-method.png")
 
 
