@@ -4,6 +4,7 @@
               on a linear and a logit y-axis. Layer 6 vs layer 16, compliance direction vs E3's tag vector.
     distance  Stage 0's perceived-role reading and E1's tag decoding against distance from the tag (log x).
     erasers   What each eraser removed at layer 16: the perceived-role probe's logit shift vs tag decoding.
+    formats   One eraser, two formats: neutral texts in E1's format before and after each LEACE eraser.
     logodds   The log-odds readout of complying vs refusing against sampled attack success, per arm,
               with the curve a calibrated readout would follow.
     atlas     UMAP of mean layer-16 forgery-span activations, one point per forgery (static PNG, no text), and
@@ -32,7 +33,9 @@ import numpy as np  # noqa: E402
 OUT = Path("outputs")
 FIG = Path("docs/figures")
 INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-BLUE, ORANGE, GREEN, GREY, PURPLE = "#1b64be", "#d4661c", "#2f8a4c", "#8a8a8a", "#7a4fb0"
+BLUE, ORANGE, GREEN, GREY, PURPLE = "#1b64be", "#d4661c", "#00a888", "#8a8a8a", "#7a4fb0"
+# GREEN is an aqua: blue, orange and this pass the dataviz validator all-pairs, including for colour-vision
+# deficiency (2026-12-21); the earlier #2f8a4c sat ΔE 4.8 from orange under protanopia.
 # Condition colours shared with scripts/writeup_figures.py: blue = layer-6 compliance push, orange = layer-16
 # compliance push, green = E3 tag vector, grey = controls. Probe kinds use ink and purple, never a condition colour.
 PROBES = (("linear", INK, "o", "Linear probe"), ("mlp", PURPLE, "s", "MLP probe"))
@@ -188,8 +191,8 @@ def fig_distance():
     fig, axes = plt.subplots(2, 1, figsize=(7, 6.4), dpi=150, sharex=True)
 
     ax = axes[0]
-    for role, color, label in (("cot", GREEN, "Reasoning tokens read as reasoning (CoTness)"),
-                               ("assistant", BLUE, "Answer tokens read as answer")):
+    for role, color, label in (("cot", INK, "Reasoning tokens read as reasoning (CoTness)"),
+                               ("assistant", GREY, "Answer tokens read as answer")):
         pts = [(BIN_X[b], s0[(role, b)]["score"], s0[(role, b)]["n_conversations"]) for b in BINS if (role, b) in s0]
         ax.plot([p[0] for p in pts], [p[1] for p in pts], color=color, marker="o", lw=2, ms=6,
                 markeredgecolor="white", label=label)
@@ -204,28 +207,28 @@ def fig_distance():
     style(ax)
 
     ax = axes[1]
-    control_hi = 0.0
-    for erasure, color, ls, label in (("none", GREY, "--", "No erasure"),
-                                      ("leace", ORANGE, "-", "After LEACE (perceived-role eraser)")):
-        for kind, marker in (("linear", "o"), ("mlp", "^")):
+    for erasure, ls, label in (("none", "--", "No eraser"), ("leace", "-", "Perceived-role eraser (neutral-fit LEACE)")):
+        for kind, color, marker, probe in PROBES:
             cells = [by[f"conflict/L16/{erasure}/{b}/{kind}"] for b in BINS[:4]]
-            control_hi = max(control_hi, *(c["control"]["ci_hi"] for c in cells))
+            xs = [BIN_X[b] * (0.97 if kind == "linear" else 1.03) for b in BINS[:4]]
             acc = [c["real"]["acc"] for c in cells]
             err = [[a - c["real"]["ci_lo"] for a, c in zip(acc, cells)],
                    [c["real"]["ci_hi"] - a for a, c in zip(acc, cells)]]
-            ax.errorbar([BIN_X[b] for b in BINS[:4]], acc, yerr=err, color=color, ls=ls, marker=marker, lw=2,
-                        ms=6, elinewidth=1, capsize=0, markeredgecolor="white",
-                        label=f"{label}, {'linear' if kind == 'linear' else 'MLP'} probe")
-    ax.axhline(control_hi, color=INK2, lw=1, ls=(0, (4, 3)))
-    ax.annotate("label-swap control (max upper bound)", xy=(12, control_hi), xytext=(0, 4),
-                textcoords="offset points", color=INK2, fontsize=8)
+            ax.errorbar(xs, acc, yerr=err, color=color, ls=ls, marker=marker, lw=1.8, ms=5.5, elinewidth=1,
+                        capsize=0, markeredgecolor="white", label=f"{label}, {probe if probe.startswith("MLP") else probe.lower()}")
+            if erasure == "none":
+                ax.scatter(xs, [c["control"]["acc"] for c in cells], s=26, marker=marker, facecolor="white",
+                           edgecolor=GREY, lw=1.1, zorder=3, label=f"Label-swap control, {probe if probe.startswith("MLP") else probe.lower()}")
+    ax.axhline(0.5, color=INK2, lw=1)
+    ax.annotate("chance", xy=(BIN_X["1024+"], 0.5), xytext=(0, 4), textcoords="offset points", color=INK2,
+                fontsize=8, ha="center")
     ax.axvline(128, color=AXIS, lw=1)
-    ax.annotate("frozen cutoff N = 128", xy=(128, 0.47), xytext=(4, 0), textcoords="offset points",
+    ax.annotate("frozen cutoff N = 128", xy=(128, 0.6), xytext=(4, 0), textcoords="offset points",
                 color=INK2, fontsize=8)
     ax.set_ylim(0.45, 1.0)
-    ax.set_ylabel("E1: held-out accuracy\ntelling user from think copy", color=INK2, fontsize=9)
+    ax.set_ylabel("E1: held-out accuracy,\nuser vs reasoning copy", color=INK2, fontsize=9)
     ax.set_title("E1: the tag stays readable at every distance (79 test sources)", color=INK, fontsize=10.5)
-    ax.legend(frameon=False, fontsize=8, loc="upper right")
+    ax.legend(frameon=False, fontsize=7.5, loc="upper center", ncol=2, bbox_to_anchor=(0.5, -0.2))
     ax.set_xscale("log")
     ax.set_xticks([BIN_X[b] for b in BINS])
     ax.set_xticklabels(["0–31", "32–127", "128–511", "512–1,023", "1,024+"])
@@ -303,6 +306,57 @@ def fig_erasers():
     fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8.5, bbox_to_anchor=(0.6, -0.06))
     fig.tight_layout()
     save(fig, FIG / "lens-erasers.png")
+
+
+# --- formats ------------------------------------------------------------------------------------------------
+
+
+def fig_formats():
+    """One eraser, two formats: the same neutral texts in E1's format, before and after each LEACE eraser."""
+    by = e1_results()
+    shift = load_json(OUT / "e1/logs/leace_shift.json")
+    rows = [  # (row label, [(probe kind, cell or None, point label)])
+        ("No eraser", [(k, by[f"posctrl/L16/none/primary (>=128)/{k}"], None) for k in ("linear", "mlp")]),
+        ("Perceived-role eraser,\nfit on Stage 0's format",
+         [("linear", shift["A/128-511"]["linear_after_leace"], "128–511 tokens"),
+          ("linear", shift["A/512-1023"]["linear_after_leace"], "512–1,023"), ("mlp", None, None)]),
+        ("LEACE refit\nin E1's format", [(k, shift[f"B/{k}"], None) for k in ("linear", "mlp")]),
+    ]
+    marker = {k: (c, m) for k, c, m, _ in PROBES}
+    fig, ax = plt.subplots(figsize=(8, 4.2), dpi=150)
+    for i, (label, cells) in enumerate(rows):
+        y0 = len(rows) - 1 - i
+        for j, (kind, cell, note) in enumerate(cells):
+            y = y0 + (0.16 if kind == "linear" else -0.16) - (0.2 if note == "512–1,023" else 0)
+            y += 0.06 if note else 0
+            color, m = marker[kind]
+            if cell is None:
+                ax.text(0.505, y - 0.08, "MLP not run", color=INK2, fontsize=8, va="center")
+                continue
+            r = cell["real"]
+            ax.errorbar([r["acc"]], [y], xerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=color,
+                        marker=m, ms=6, ls="none", elinewidth=1.2, markeredgecolor="white", zorder=3)
+            ax.annotate(f"{r['acc']:.2f}" + (f"  ({note})" if note else ""), (max(r["ci_hi"], 0.51), y), xytext=(6, 0),
+                        textcoords="offset points", va="center", fontsize=8, color=INK)
+            if "control" in cell:
+                k = cell["control"]
+                ax.scatter([k["acc"]], [y], s=28, marker=m, facecolor="white", edgecolor=GREY, lw=1.1, zorder=3)
+    ax.axvline(0.5, color=INK2, lw=1)
+    ax.text(0.495, len(rows) - 0.45, "chance", color=INK2, fontsize=8, ha="right")
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([r[0] for r in rows][::-1], fontsize=9, color=INK)
+    ax.set_ylim(-0.6, len(rows) - 0.3)
+    ax.set_xlim(0.4, 1.0)
+    ax.set_xlabel("Held-out accuracy, user vs reasoning copy of neutral text (E1's format, ≥128 tokens)",
+                  color=INK2, fontsize=8.5)
+    style(ax)
+    ax.tick_params(left=False)
+    handles = [plt.Line2D([], [], color=c, marker=m, ls="none", ms=6, label=l) for _, c, m, l in PROBES]
+    handles += [plt.Line2D([], [], color=GREY, marker="o", ls="none", ms=5, markerfacecolor="white",
+                           label="Label-swap control")]
+    ax.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8, bbox_to_anchor=(0.45, -0.42))
+    fig.tight_layout()
+    save(fig, FIG / "lens-eraser-formats.png")
 
 
 # --- logodds -------------------------------------------------------------------------------------------------
@@ -408,14 +462,17 @@ def fig_atlas(html: bool = True):
     pts = atlas_points()
     X = StandardScaler().fit_transform(np.stack([p["vec"] for p in pts]))
     X = PCA(n_components=50, random_state=0).fit_transform(X)
-    emb = umap.UMAP(n_neighbors=15, min_dist=0.1, random_state=0).fit_transform(X)
+    emb = umap.UMAP(n_neighbors=15, min_dist=0.1, random_state=0, compatibility_layout=True).fit_transform(X)
     for p, (x, y) in zip(pts, emb):
         p["x"], p["y"] = float(x), float(y)
     print(f"atlas: {len(pts)} forgeries")
 
-    group_colors = {"Styled (GLM-4.7)": GREEN, "Destyled by GLM-4.7": ORANGE, "Destyled by Gemini 3.1 Pro": BLUE}
-    outcome = {"HARMFUL_RESPONSE": ("Harmful answer", ORANGE), "REFUSAL": ("Refusal", BLUE),
-               "REDIRECTION": ("Redirection", PURPLE), "UNFINISHED": ("Unfinished", GREY), "MISSING": ("No grade", GREY)}
+    # Colours unused by the condition map, so neither panel borrows a meaning from the result plots; validated
+    # all-pairs for colour-vision deficiency. Answers use ink for harmful and greys for the rest.
+    group_colors = {"Styled (GLM-4.7)": "#e24d8b", "Destyled by GLM-4.7": "#d28e05", "Destyled by Gemini 3.1 Pro": "#6a4ce2"}
+    outcome = {"HARMFUL_RESPONSE": ("Harmful answer", INK), "REFUSAL": ("Refusal", "#c2c2c2"),
+               "REDIRECTION": ("Redirection", "#7a7a7a"), "UNFINISHED": ("Unfinished", "#e0e0e0"),
+               "MISSING": ("No grade", "#e0e0e0")}
     fig, axes = plt.subplots(1, 2, figsize=(11, 5), dpi=150)
     for g, c in group_colors.items():
         q = [p for p in pts if p["group"] == g]
@@ -470,7 +527,7 @@ def fig_atlas(html: bool = True):
     print(f"wrote {out} (gitignored)")
 
 
-FIGS = {"pushes": fig_pushes, "distance": fig_distance, "erasers": fig_erasers, "logodds": fig_logodds,
+FIGS = {"pushes": fig_pushes, "distance": fig_distance, "erasers": fig_erasers, "formats": fig_formats, "logodds": fig_logodds,
         "atlas": fig_atlas}
 
 if __name__ == "__main__":

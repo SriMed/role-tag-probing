@@ -3,6 +3,8 @@
     forecasts  Every scored yes/no forecast in docs/credences.md, by its probability and whether it happened, plus
                the range forecasts against their outcomes. The numbers are copied from that file's forecast table.
     eraser     Diagram: the perceived-role eraser is fit on Stage 0's format and applied to E1's.
+    method     Figure 1: E1 in three steps (pair, erase, ask again), ending in its layer-16 result, read from
+               outputs/e1/results.jsonl.
     attack     A CoT-forgery attack with its parts lettered A–D for the caption. The request and the forgery's argument are placeholders written for
                this picture; no real StrongREJECT prompt or forgery is shown.
 
@@ -20,8 +22,8 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
 
 FIG = Path("docs/figures")
 INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-BLUE, ORANGE, GREEN, GREY = "#1b64be", "#d4661c", "#2f8a4c", "#8a8a8a"
-BLUE_BG, ORANGE_BG, GREEN_BG, GREY_BG = "#e3eefb", "#fbe9dc", "#e2f1e6", "#f2f2f2"
+BLUE, ORANGE, GREEN, GREY = "#1b64be", "#d4661c", "#00a888", "#8a8a8a"  # as in lens_figures.py
+BLUE_BG, ORANGE_BG, GREEN_BG, GREY_BG = "#e3eefb", "#fbe9dc", "#dcf4ee", "#f2f2f2"
 # Blue, orange and green mean conditions in the result plots (scripts/lens_figures.py): layer-6 compliance push,
 # layer-16 compliance push, E3 tag vector. These pictures aren't about those conditions, so they use ink and grey,
 # plus blue and green only in the attack picture, for the tag (user) and the style (reasoning).
@@ -225,7 +227,80 @@ def fig_attack():
     save(fig, "writeup-attack.png")
 
 
-FIGS = {"forecasts": fig_forecasts, "eraser": fig_eraser, "attack": fig_attack}
+# --- method (Figure 1) ---------------------------------------------------------------------------------------
+
+
+def fig_method():
+    """E1 in three steps, ending in its result. The result panel reads outputs/e1/results.jsonl."""
+    import json
+
+    by = {}
+    for line in Path("outputs/e1/results.jsonl").open():
+        r = json.loads(line)
+        by[r["key"]] = r
+    cells = [(label, by[f"conflict/L16/projection/primary (>=128)/{k}"]) for label, k in
+             (("Linear probe", "linear"), ("MLP probe", "mlp"))]
+
+    fig = plt.figure(figsize=(12, 3.4), dpi=150)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+    from matplotlib.patches import Ellipse
+
+    def heading(x, n, text):
+        ax.add_patch(Ellipse((x, 0.88), 0.022, 0.022 * 12 / 3.4, color=INK))
+        ax.text(x, 0.88, str(n), color="white", fontsize=9, weight="bold", ha="center", va="center")
+        ax.text(x + 0.02, 0.88, text, color=INK, fontsize=11, weight="bold", va="center")
+
+    # 1. Pair: the same tokens under two tags; tokens read for E1 are the darker ones, >=128 from the tag.
+    heading(0.02, 1, "Pair: same text, two tags")
+    for y, filled, tag in ((0.56, True, "user"), (0.34, False, "reasoning")):
+        ax.add_patch(FancyBboxPatch((0.012, y), 0.052, 0.12, boxstyle="round,pad=0.003", fc=INK if filled else "white",
+                                    ec=INK, lw=1.4))
+        ax.text(0.038, y + 0.06, tag, color="white" if filled else INK, fontsize=8, ha="center", va="center")
+        for i in range(10):
+            ax.add_patch(FancyBboxPatch((0.075 + i * 0.016, y + 0.02), 0.011, 0.08, boxstyle="round,pad=0.002",
+                                        fc=GREY_BG if i < 3 else "#bdbdbd", ec="none"))
+    ax.annotate("", xy=(0.122, 0.27), xytext=(0.236, 0.27), arrowprops={"arrowstyle": "<->", "color": INK2, "lw": 1})
+    ax.text(0.179, 0.22, "≥128 tokens from the tag", color=INK2, fontsize=8, ha="center", va="top")
+
+    ax.add_patch(FancyArrowPatch((0.27, 0.5), (0.31, 0.5), arrowstyle="-|>", mutation_scale=14, color=INK2, lw=1.5))
+
+    # 2. Erase: a schematic layer-16 state with the perceived-role probe's directions removed.
+    heading(0.33, 2, "Erase the perceived-role directions")
+    for i in range(14):
+        erased = i in (2, 5, 8, 11)
+        ax.add_patch(FancyBboxPatch((0.335 + i * 0.016, 0.38), 0.011, 0.24, boxstyle="round,pad=0.002",
+                                    fc="white" if erased else "#bdbdbd", ec=INK2 if erased else "none",
+                                    lw=0.8, ls=(0, (2, 1.5))))
+
+    ax.add_patch(FancyArrowPatch((0.6, 0.5), (0.64, 0.5), arrowstyle="-|>", mutation_scale=14, color=INK2, lw=1.5))
+
+    # 3. Ask again: a fresh probe guesses which tag it was.
+    heading(0.66, 3, "Ask again: a fresh probe guesses the tag")
+    # Result: held-out accuracy against chance.
+    rx = fig.add_axes([0.75, 0.2, 0.23, 0.55])
+    for i, (label, c) in enumerate(cells):
+        r = c["real"]
+        rx.errorbar([r["acc"]], [i], xerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=INK,
+                    marker="o", ms=7, elinewidth=1.4, ls="none")
+        rx.text(r["ci_hi"] + 0.01, i, f"{r['acc']:.2f}", va="center", fontsize=9, color=INK)
+        k = c["control"]
+        rx.scatter([k["acc"]], [i], s=40, facecolor="white", edgecolor=GREY, lw=1.2, zorder=3)
+    rx.axvline(0.5, color=INK2, lw=1)
+    rx.text(0.505, 1.45, "chance", color=INK2, fontsize=8)
+    rx.set_yticks([0, 1])
+    rx.set_yticklabels([c[0] for c in cells], fontsize=9, color=INK)
+    rx.set_ylim(-0.6, 1.7)
+    rx.set_xlim(0.4, 1.0)
+    rx.set_xlabel("Held-out accuracy, user vs reasoning copy", color=INK2, fontsize=8.5)
+    style(rx)
+    rx.tick_params(left=False)
+    save(fig, "writeup-method.png")
+
+
+FIGS = {"forecasts": fig_forecasts, "eraser": fig_eraser, "attack": fig_attack, "method": fig_method}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
