@@ -294,8 +294,8 @@ def fig_erasers():
     ax = axes[2]
     steps = [("No erasure", lambda k: by[f"conflict/L16/none/primary (>=128)/{k}"]),
              ("Probe directions\nprojected out", lambda k: by[f"conflict/L16/projection/primary (>=128)/{k}"]),
-             ("Perceived-role eraser\n(neutral-fit LEACE)", lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
-             ("Perceived-role eraser,\nthen style eraser", lambda k: dose[f"L16/a1.0/tag/{k}"])]
+             ("Perceived-role\neraser (neutral-\nfit LEACE)", lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
+             ("Perceived-role\neraser, then\nstyle eraser", lambda k: dose[f"L16/a1.0/tag/{k}"])]
     probe_dots(ax, {k: [get(k) for _, get in steps] for k in ("linear", "mlp")}, [s for s, _ in steps])
     ax.set_title("c. Tag decoding on conflict pairs after each eraser (79 test sources)", color=INK, fontsize=10.5)
     ax.text(len(steps) - 0.45, 0.51, "chance", ha="right", va="bottom", color=INK2, fontsize=8)
@@ -303,7 +303,7 @@ def fig_erasers():
     handles = [plt.Line2D([], [], color=c, marker=m, ls="none", ms=6, label=l) for _, c, m, l in PROBES]
     handles += [plt.Line2D([], [], color=GREY, marker="o", ls="none", ms=5, markerfacecolor="white",
                            label="Same probe, label-swap control")]
-    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8.5, bbox_to_anchor=(0.6, -0.06))
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8.5, bbox_to_anchor=(0.6, -0.07))
     fig.tight_layout()
     save(fig, FIG / "lens-erasers.png")
 
