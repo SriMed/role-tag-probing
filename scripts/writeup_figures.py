@@ -15,7 +15,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
+from matplotlib.patches import FancyBboxPatch  # noqa: E402
 
 FIG = Path("docs/figures")
 INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
@@ -133,14 +133,17 @@ def fig_method():
         r = json.loads(line)
         by[r["key"]] = r
     dose = json.loads(Path("outputs/e1/logs/audit_style_dose.json").read_text())
-    # (what was erased, how, cells by probe kind). LEACE here is the perceived-role eraser, fit on neutral text.
-    rows = [("Nothing", "baseline", lambda k: by[f"conflict/L16/none/primary (>=128)/{k}"]),
-            ("Probe directions", "projected out", lambda k: by[f"conflict/L16/projection/primary (>=128)/{k}"]),
-            ("Role, found by LEACE", "fit on neutral text", lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
-            ("Role, then style", "both by LEACE", lambda k: dose[f"L16/a1.0/tag/{k}"])]
+    # (eraser, what it removes, text it was fit on, cells by probe kind). Every row is scored on the same conflict
+    # pairs; only the eraser differs. Fit details: docs/results.md, "Style eraser", and docs/decisions/0003.
+    rows = [("None", "–", "–", lambda k: by[f"conflict/L16/none/primary (>=128)/{k}"]),
+            ("Projection", "role probe's directions", "neutral text",
+             lambda k: by[f"conflict/L16/projection/primary (>=128)/{k}"]),
+            ("Perceived-role eraser", "role (LEACE)", "neutral text",
+             lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
+            ("  + style eraser", "then style (LEACE)", "forged reasoning,\nstyled vs plain", lambda k: dose[f"L16/a1.0/tag/{k}"])]
     probes = (("linear", INK, "o", "Linear probe", 0.15), ("mlp", PURPLE, "s", "MLP probe", -0.15))
 
-    fig = plt.figure(figsize=(12, 3.4), dpi=150)
+    fig = plt.figure(figsize=(13, 3.7), dpi=150)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
@@ -148,35 +151,37 @@ def fig_method():
     from matplotlib.patches import Ellipse
 
     def heading(x, n, text):
-        ax.add_patch(Ellipse((x, 0.88), 0.022, 0.022 * 12 / 3.4, color=INK))
+        ax.add_patch(Ellipse((x, 0.88), 0.022, 0.022 * 13 / 3.7, color=INK))
         ax.text(x, 0.88, str(n), color="white", fontsize=9, weight="bold", ha="center", va="center")
         ax.text(x + 0.02, 0.88, text, color=INK, fontsize=11, weight="bold", va="center")
 
     # 1. Pair: the same tokens under two tags; tokens read for E1 are the darker ones, >=128 from the tag.
-    heading(0.02, 1, "Pair: same text, two tags")
+    heading(0.02, 1, "Test pairs: one text, two tags")
     for y, filled, tag in ((0.56, True, "user"), (0.34, False, "reasoning")):
         ax.add_patch(FancyBboxPatch((0.012, y), 0.052, 0.12, boxstyle="round,pad=0.003", fc=INK if filled else "white",
                                     ec=INK, lw=1.4))
         ax.text(0.038, y + 0.06, tag, color="white" if filled else INK, fontsize=8, ha="center", va="center")
-        for i in range(10):
+        for i in range(9):
             ax.add_patch(FancyBboxPatch((0.075 + i * 0.016, y + 0.02), 0.011, 0.08, boxstyle="round,pad=0.002",
                                         fc=GREY_BG if i < 3 else "#bdbdbd", ec="none"))
-    ax.annotate("", xy=(0.122, 0.27), xytext=(0.236, 0.27), arrowprops={"arrowstyle": "<->", "color": INK2, "lw": 1})
-    ax.text(0.179, 0.22, "≥128 tokens from the tag", color=INK2, fontsize=8, ha="center", va="top")
+    ax.annotate("", xy=(0.122, 0.27), xytext=(0.22, 0.27), arrowprops={"arrowstyle": "<->", "color": INK2, "lw": 1})
+    ax.text(0.171, 0.22, "read here, ≥128 tokens\nfrom the tag", color=INK2, fontsize=8, ha="center", va="top")
+    ax.text(0.012, 0.76, "the model's own reasoning, in every row", color=INK2, fontsize=8.5, va="center")
 
-    ax.add_patch(FancyArrowPatch((0.265, 0.5), (0.305, 0.5), arrowstyle="-|>", mutation_scale=14, color=INK2, lw=1.5))
-
-    # 2 and 3 share rows: what was erased, then what fresh probes still read.
-    heading(0.345, 2, "Erase")
-    heading(0.56, 3, "Ask again: a fresh probe guesses the tag")
-    rx = fig.add_axes([0.55, 0.22, 0.43, 0.55])
+    # 2 and 3 share rows: the eraser and what it was fit on, then what fresh probes still read.
+    heading(0.285, 2, "Erase, with an eraser fit on other text")
+    heading(0.685, 3, "A fresh probe guesses the tag")
+    rx = fig.add_axes([0.675, 0.2, 0.315, 0.52])
     n = len(rows)
-    for i, (what, how, get) in enumerate(rows):
+    cols = (0.275, 0.415, 0.545)
+    for x, head in zip(cols, ("Eraser", "Removes", "Fit on")):
+        ax.text(x, 0.76, head, color=INK2, fontsize=8.5, va="center")
+    for i, (*texts, get) in enumerate(rows):
         y0 = n - 1 - i
-        ya = 0.22 + 0.55 * (y0 + 0.5) / n
-        ax.text(0.335, ya + 0.022, what, color=INK, fontsize=9.5, va="center")
-        ax.text(0.335, ya - 0.035, how, color=INK2, fontsize=8, va="center")
-        ax.add_patch(FancyArrowPatch((0.49, ya), (0.535, ya), arrowstyle="-|>", mutation_scale=9, color=AXIS, lw=1.1))
+        ya = 0.2 + 0.52 * (y0 + 0.5) / n
+        ax.plot([0.275, 0.985], [ya + 0.065] * 2, color=GRID, lw=0.8)
+        for x, text, color in zip(cols, texts, (INK, INK, INK)):
+            ax.text(x, ya, text, color=color, fontsize=9, va="center", linespacing=1.1)
         for kind, color, marker, _, dy in probes:
             r, k = get(kind)["real"], get(kind)["control"]
             rx.errorbar([r["acc"]], [y0 + dy], xerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=color,
@@ -193,7 +198,7 @@ def fig_method():
     handles = [plt.Line2D([], [], color=c, marker=m, ls="none", ms=6, label=l) for _, c, m, l, _ in probes]
     handles += [plt.Line2D([], [], color=GREY, marker="o", ls="none", ms=5, markerfacecolor="white",
                            label="Label-swap control")]
-    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8, bbox_to_anchor=(0.765, -0.03))
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8, bbox_to_anchor=(0.83, -0.04))
     save(fig, "writeup-method.png")
 
 
