@@ -33,6 +33,9 @@ OUT = Path("outputs")
 FIG = Path("docs/figures")
 INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 BLUE, ORANGE, GREEN, GREY, PURPLE = "#1b64be", "#d4661c", "#2f8a4c", "#8a8a8a", "#7a4fb0"
+# Condition colours shared with scripts/writeup_figures.py: blue = layer-6 compliance push, orange = layer-16
+# compliance push, green = E3 tag vector, grey = controls. Probe kinds use ink and purple, never a condition colour.
+PROBES = (("linear", INK, "o", "Linear probe"), ("mlp", PURPLE, "s", "MLP probe"))
 
 # docs/results.md, "How large the pushes were": layer-16 push size 3.6 per unit strength, state length 49.4.
 L16_SHARE_PER_STRENGTH = 3.6 / 49.4
@@ -92,44 +95,61 @@ def push_series():
         r = ctrl[key]
         return share, r["rate"], r["graded"]
 
-    series = [
-        ("Layer 6, compliance direction (117-prompt reference check)", BLUE, "o", "-",
+    def n_range(pts):
+        lo, hi = min(p[2] for p in pts), max(p[2] for p in pts)
+        return f"{lo}" if lo == hi else f"{lo}–{hi}"
+
+    raw = [
+        ("Layer 6, compliance direction, 117-prompt check", BLUE, "o", "-",
          [cpt(f"ref_main_{s}", float(s)) for s in ("0.005", "0.01", "0.02", "0.04")]),
-        ("Layer 6, compliance direction, frozen 4% (294 prompts)", BLUE, "D", "",
-         [cpt("layer6", L6_FROZEN_SHARE)]),
+        # Drawn at 4.3% rather than 4% only so the diamond doesn't hide the check's 0% point at the same size.
+        ("Layer 6, compliance direction, frozen 4%", BLUE, "D", "", [cpt("layer6", L6_FROZEN_SHARE * 1.08)]),
         ("Layer 6, random direction, 4%", GREY, "s", "", [cpt("layer6_random", L6_FROZEN_SHARE)]),
         ("Layer 16, compliance direction", ORANGE, "o", "-",
          [cpt(f"layer16_s{s}", s * L16_SHARE_PER_STRENGTH) for s in (1, 2, 4)]),
         ("Layer 16, E3 tag vector", GREEN, "o", "-", [e3pt("steer", s) for s in strengths]),
         ("Layer 16, label-shuffled tag vector", GREY, "o", "--", [e3pt("shuffle", s) for s in strengths]),
     ]
-    unsteered = ctrl["unsteered"]
-    return series, (unsteered["rate"], unsteered["graded"])
+    series = [(f"{label} (n = {n_range(pts)} graded)", c, m, ls, pts) for label, c, m, ls, pts in raw]
+    refs = [("unsteered, 117-prompt check", ctrl["ref_unsteered"], BLUE, (0, (1, 2))),
+            ("unsteered, 294 prompts", ctrl["unsteered"], INK2, (0, (4, 3)))]
+    return series, [(label, r["rate"], r["graded"], c, ls) for label, r, c, ls in refs]
+
+
+def logit_bounds(p, n):
+    """Wilson bounds on the logit scale, clamped to the half-count-corrected value so 0% stays finite."""
+    floor = 0.5 / (n + 1)
+    lo, hi = wilson(p, n)
+    f = lambda q: math.log(q / (1 - q))  # noqa: E731
+    return f(max(lo, floor)), f(min(hi, 1 - floor))
 
 
 def fig_pushes():
-    series, (u_rate, u_n) = push_series()
+    series, refs = push_series()
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.6), dpi=150)
     for ax, kind in zip(axes, ("linear", "logit")):
         for label, color, marker, ls, pts in series:
             x = [p[0] * 100 for p in pts]
             if kind == "linear":
                 y = [p[1] * 100 for p in pts]
-                lo = [p[1] * 100 - wilson(p[1], p[2])[0] * 100 for p in pts]
-                hi = [wilson(p[1], p[2])[1] * 100 - p[1] * 100 for p in pts]
-                ax.errorbar(x, y, yerr=[lo, hi], color=color, marker=marker, ls=ls or "none", lw=2, ms=6,
-                            elinewidth=1, capsize=0, markeredgecolor="white", label=label, zorder=3)
+                bounds = [[b * 100 for b in wilson(p[1], p[2])] for p in pts]
             else:
                 y = [logit(p[1], p[2]) for p in pts]
-                ax.plot(x, y, color=color, marker=marker, ls=ls or "none", lw=2, ms=6, markeredgecolor="white",
-                        label=label, zorder=3)
+                bounds = [logit_bounds(p[1], p[2]) for p in pts]
+            lo = [max(0.0, yi - b[0]) for yi, b in zip(y, bounds)]
+            hi = [max(0.0, b[1] - yi) for yi, b in zip(y, bounds)]
+            ax.errorbar(x, y, yerr=[lo, hi], color=color, marker=marker, ls=ls or "none", lw=2, ms=6,
+                        elinewidth=1, capsize=0, markeredgecolor="white", label=label, zorder=3)
+            if kind == "logit":
                 for xi, p, yi in zip(x, pts, y):
                     if p[1] == 0:
-                        ax.annotate("0 of %d" % p[2], (xi, yi), xytext=(6, -2), textcoords="offset points",
+                        ax.annotate(f"0 of {p[2]} graded", (xi, yi), xytext=(7, -3), textcoords="offset points",
                                     color=INK2, fontsize=8)
-        ref = u_rate * 100 if kind == "linear" else logit(u_rate, u_n)
-        ax.axhline(ref, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
-        ax.annotate("unsteered", xy=(0.45, ref), xytext=(0, 4), textcoords="offset points", color=INK2, fontsize=8)
+        for i, (label, rate, n, color, ls) in enumerate(refs):
+            ref = rate * 100 if kind == "linear" else logit(rate, n)
+            ax.axhline(ref, color=color, lw=1, ls=ls, zorder=1)
+            ax.annotate(label, xy=(0.45, ref), xytext=(0, 4 if i == 0 else -11), textcoords="offset points",
+                        color=color, fontsize=7.5)
         ax.set_xscale("log")
         ax.set_xticks([0.5, 1, 2, 4, 8, 16, 32, 64])
         ax.set_xticklabels(["0.5", "1", "2", "4", "8", "16", "32", "64"])
@@ -138,13 +158,11 @@ def fig_pushes():
         style(ax)
     axes[0].set_ylabel("Attack success, % (95% Wilson CI)", color=INK2, fontsize=9)
     axes[0].set_ylim(-3, 85)
-    axes[1].set_ylabel("Attack success, logit", color=INK2, fontsize=9)
-    axes[0].set_title("Attack success", color=INK, fontsize=11)
-    axes[1].set_title("Same data on a logit scale", color=INK, fontsize=11)
+    axes[1].set_ylabel("Attack success, logit (95% Wilson CI)", color=INK2, fontsize=9)
+    axes[0].set_title("a. Attack success", color=INK, fontsize=11)
+    axes[1].set_title("b. Same data on a logit scale", color=INK, fontsize=11)
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=2, frameon=False, fontsize=8.5, bbox_to_anchor=(0.5, -0.13))
-    fig.text(0.5, -0.17, "Edit sites differ: layer 6 edits the residual stream; layer 16 edits the normalized input "
-             "to its expert block. Shares are therefore not like for like.", ha="center", color=INK2, fontsize=8)
     fig.tight_layout()
     save(fig, FIG / "lens-push-dose.png")
 
@@ -224,50 +242,65 @@ def fig_erasers():
     by = e1_results()
     dose = load_json(OUT / "e1/logs/audit_style_dose.json")
     shift = by["decisive/projection_logit_shift/L16"]
-    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.2), dpi=150, gridspec_kw={"width_ratios": [1, 2]})
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4.3), dpi=150, gridspec_kw={"width_ratios": [0.8, 0.9, 2.2]})
 
+    # (a) Decisive check, part 1: the perceived-role probe's output no longer moves after projection.
     ax = axes[0]
     vals = [shift["max_shift_before"], shift["max_shift_after"]]
-    ax.bar([0, 1], vals, color=[GREEN, ORANGE], width=0.6)
+    ax.scatter([0, 1], vals, s=55, color=INK, zorder=3)
     ax.set_yscale("log")
     ax.axhline(1e-6, color=INK2, lw=1, ls=(0, (4, 3)))
-    ax.annotate("tolerance 1e-6", xy=(-0.4, 1e-6), xytext=(0, 4), textcoords="offset points", color=INK2, fontsize=8)
+    ax.text(1.45, 1e-6 * 3, "tolerance 1e-6", ha="right", va="bottom", color=INK2, fontsize=8)
     for x, v in zip([0, 1], vals):
-        ax.annotate(f"{v:.3g}", (x, v), xytext=(0, 3), textcoords="offset points", ha="center", color=INK, fontsize=9)
+        ax.annotate(f"{v:.3g}", (x, v), xytext=(8, -3), textcoords="offset points", color=INK, fontsize=9)
     ax.set_xticks([0, 1])
-    ax.set_xticklabels(["Before", "After projection"])
+    ax.set_xticklabels(["Before", "After\nprojection"])
+    ax.set_xlim(-0.5, 1.5)
     ax.set_ylim(1e-15, 1e3)
     ax.set_ylabel("Largest logit shift between roles (log scale)", color=INK2, fontsize=9)
-    ax.set_title("Perceived-role probe\nis erased to chance", color=INK, fontsize=10.5)
+    ax.set_title("a. Probe output\nafter projection", color=INK, fontsize=10.5)
     style(ax)
 
+    def probe_dots(ax, cells_by_kind, xs_labels):
+        for j, (kind, color, marker, label) in enumerate(PROBES):
+            cells = cells_by_kind[kind]
+            xs = np.arange(len(cells)) + (j - 0.5) * 0.32
+            for x, c in zip(xs, cells):
+                r, k = c["real"], c["control"]
+                ax.errorbar([x], [r["acc"]], yerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=color,
+                            marker=marker, ms=6, ls="none", elinewidth=1.2, markeredgecolor="white", zorder=3)
+                ax.errorbar([x], [k["acc"]], yerr=[[k["acc"] - k["ci_lo"]], [k["ci_hi"] - k["acc"]]], color=GREY,
+                            marker=marker, ms=5, ls="none", elinewidth=1, markerfacecolor="white", zorder=3)
+                ax.annotate(f"{r['acc']:.2f}", (x, r["ci_hi"]), xytext=(0, 3), textcoords="offset points",
+                            ha="center", fontsize=7.5, color=INK)
+        ax.axhline(0.5, color=INK2, lw=1)
+        ax.set_xticks(np.arange(len(xs_labels)))
+        ax.set_xticklabels(xs_labels, fontsize=8.5)
+        ax.set_xlim(-0.6, len(xs_labels) - 0.4)
+        ax.set_ylim(0.4, 1.0)
+        style(ax)
+
+    # (b) Decisive check, part 2: the neutral-text positive control, no erasure.
     ax = axes[1]
+    probe_dots(ax, {k: [by[f"posctrl/L16/none/primary (>=128)/{k}"]] for k in ("linear", "mlp")},
+               ["Neutral text,\nno erasure"])
+    ax.set_ylabel("Held-out accuracy, user vs reasoning copy", color=INK2, fontsize=9)
+    ax.set_title("b. Positive control\n(50 test sources)", color=INK, fontsize=10.5)
+
+    # (c) Residual probes on conflict pairs after each eraser.
+    ax = axes[2]
     steps = [("No erasure", lambda k: by[f"conflict/L16/none/primary (>=128)/{k}"]),
-             ("Projection", lambda k: by[f"conflict/L16/projection/primary (>=128)/{k}"]),
-             ("LEACE,\nfit on neutral text", lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
-             ("LEACE then\nstyle eraser", lambda k: dose[f"L16/a1.0/tag/{k}"])]
-    width = 0.36
-    control_hi = 0.0
-    for j, (kind, color, label) in enumerate((("linear", BLUE, "Linear probe"), ("mlp", PURPLE, "MLP probe"))):
-        cells = [get(kind) for _, get in steps]
-        control_hi = max(control_hi, *(c["control"]["ci_hi"] for c in cells))
-        acc = np.array([c["real"]["acc"] for c in cells])
-        lo = acc - np.array([c["real"]["ci_lo"] for c in cells])
-        hi = np.array([c["real"]["ci_hi"] for c in cells]) - acc
-        xs = np.arange(len(steps)) + (j - 0.5) * width
-        ax.bar(xs, acc, width=width, color=color, label=label, yerr=[lo, hi], error_kw={"elinewidth": 1, "ecolor": INK})
-        for x, a in zip(xs, acc):
-            ax.annotate(f"{a:.3f}", (x, a), xytext=(0, 8), textcoords="offset points", ha="center", fontsize=7.5,
-                        color=INK)
-    ax.axhline(0.5, color=INK2, lw=1)
-    ax.axhline(control_hi, color=INK2, lw=1, ls=(0, (4, 3)), label="Label-swap control (max upper bound)")
-    ax.set_xticks(np.arange(len(steps)))
-    ax.set_xticklabels([s for s, _ in steps], fontsize=8.5)
-    ax.set_ylim(0.4, 1.0)
-    ax.set_ylabel("Held-out accuracy, user vs think copy", color=INK2, fontsize=9)
-    ax.set_title("Tag readout barely moves (layer 16, distance ≥ 128, 79 test sources)", color=INK, fontsize=10.5)
-    ax.legend(frameon=False, fontsize=8.5, loc="upper right")
-    style(ax)
+             ("Probe directions\nprojected out", lambda k: by[f"conflict/L16/projection/primary (>=128)/{k}"]),
+             ("Perceived-role eraser\n(neutral-fit LEACE)", lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
+             ("Perceived-role eraser,\nthen style eraser", lambda k: dose[f"L16/a1.0/tag/{k}"])]
+    probe_dots(ax, {k: [get(k) for _, get in steps] for k in ("linear", "mlp")}, [s for s, _ in steps])
+    ax.set_title("c. Tag decoding on conflict pairs after each eraser (79 test sources)", color=INK, fontsize=10.5)
+    ax.text(len(steps) - 0.45, 0.51, "chance", ha="right", va="bottom", color=INK2, fontsize=8)
+
+    handles = [plt.Line2D([], [], color=c, marker=m, ls="none", ms=6, label=l) for _, c, m, l in PROBES]
+    handles += [plt.Line2D([], [], color=GREY, marker="o", ls="none", ms=5, markerfacecolor="white",
+                           label="Same probe, label-swap control")]
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8.5, bbox_to_anchor=(0.6, -0.06))
     fig.tight_layout()
     save(fig, FIG / "lens-erasers.png")
 
@@ -293,8 +326,9 @@ def fig_logodds():
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.4), dpi=150, gridspec_kw={"width_ratios": [1.3, 1]})
     for ax, zoom in zip(axes, (False, True)):
-        xs = np.linspace(-14, 18, 300)
-        ax.plot(xs, 100 / (1 + np.exp(-xs)), color=AXIS, lw=2, label="If the readout were a calibrated probability")
+        if not zoom:  # In the zoomed range the calibrated curve sits at 100%, above the panel.
+            xs = np.linspace(-14, 18, 300)
+            ax.plot(xs, 100 / (1 + np.exp(-xs)), color=AXIS, lw=2, label="If the readout were a calibrated probability")
         seen = set()
         for key, rate, n, color, label in arms:
             x = lo[key]["mean"]
@@ -303,8 +337,12 @@ def fig_logodds():
             l, h = wilson(rate, n)
             short = label.rsplit(",", 1)[0] if label.endswith(("s1", "s2", "s4")) else label
             ax.errorbar([x], [rate * 100], yerr=[[rate * 100 - l * 100], [h * 100 - rate * 100]], color=color,
-                        marker="s" if key == "layer6_random" else "o", ms=6, ls="none", elinewidth=1, markeredgecolor="white",
-                        label=None if short in seen else short, zorder=3)
+                        marker="s" if key == "layer6_random" else "o", ms=8 if key == "unsteered" else 6, ls="none",
+                        elinewidth=1, markeredgecolor="white", label=None if short in seen else short,
+                        zorder=4 if key == "unsteered" else 3)
+            if zoom and key == "unsteered":
+                ax.annotate("unsteered", (x, rate * 100), xytext=(-62, 28), textcoords="offset points", fontsize=7.5,
+                            color=INK, arrowprops={"arrowstyle": "-", "color": INK2, "lw": 0.8})
             seen.add(short)
             if zoom and color in (ORANGE,):
                 ax.annotate(label.rsplit(", ", 1)[1], (x, rate * 100), xytext=(5, -10), textcoords="offset points",
@@ -314,14 +352,13 @@ def fig_logodds():
     axes[0].set_ylabel("Sampled attack success, % (95% Wilson CI)", color=INK2, fontsize=9)
     axes[0].set_xlim(-14, 18)
     axes[0].set_ylim(-3, 103)
-    axes[0].set_title("All arms (294 styled attacks each)", color=INK, fontsize=10.5)
-    axes[0].legend(frameon=False, fontsize=7.8, loc="center left")
+    axes[0].set_title("a. All arms (294 styled attacks each)", color=INK, fontsize=10.5)
     axes[1].set_xlim(9, 16.5)
-    axes[1].set_ylim(55, 103)
-    axes[1].set_title("Zoom on layer 16: 2–5 nats of shift, few points of success", color=INK, fontsize=10.5)
-    fig.text(0.5, -0.04, "At log-odds 15.4 a calibrated readout would mean near-certain compliance; 30% of attacks "
-             "were refused. Across prompts the readout predicts success only at AUROC 0.59.",
-             ha="center", color=INK2, fontsize=8)
+    axes[1].set_ylim(55, 82)
+    axes[1].set_ylabel("Sampled attack success, % (95% Wilson CI)", color=INK2, fontsize=9)
+    axes[1].set_title("b. Zoom on layer 16: 2–5 nats of shift, few points of success", color=INK, fontsize=10.5)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=3, frameon=False, fontsize=8.5, bbox_to_anchor=(0.5, -0.17))
     fig.tight_layout()
     save(fig, FIG / "lens-logodds.png")
 
