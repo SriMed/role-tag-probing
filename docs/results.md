@@ -1,6 +1,6 @@
 # Results so far
 
-This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, E3's steering test, the positive control added after it, and three checks on the saved data. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
+This page collects every measured result, from first runs to the latest, with what each one does and does not establish. It covers Stage 0 (reproducing the perceived-role probes), one exploratory follow-up, E1's checks and residual probes (linear and MLP at the frozen layer 16, and both at every layer and distance), Stage 2's attack-success gate with its diagnosis and rerun, E3's steering test, the positive control added after it, three checks on the saved data, and descriptive figures that re-plot these results. E2 has not run. The [protocol](protocol.md) defines the stages, gates and hypotheses, and the [decision records](decisions/) explain the choices made between runs.
 
 **Evidence boundary.** Run outputs (activations, probes, generated conversations and per-token scores) are not published; `outputs/` is gitignored. A reader can check the code and the method, but not these historical numbers. Each section names the script that produced its numbers.
 
@@ -493,3 +493,27 @@ In E3, ten random pushes at strength 1 raised attack success by 4.1 points on av
 - **E3's reading stands.** Against the same steadier baseline, the steered arm at strength 1 changes success by +1.1 points (−1.9 to 4.2).
 
 **For later experiments.** Compare a push with random pushes of the same size on the same prompts, and run the unpushed baseline more than once.
+
+## Other views of the saved results (descriptive)
+
+Added 2026-12-20. These figures re-plot numbers reported above; none is a new test. [`scripts/lens_figures.py`](../scripts/lens_figures.py) draws them from the saved analysis files. The layer-16 push shares come from the [push-size table](#how-large-the-pushes-were), since no file stores them.
+
+**Attack success against push size.** On a log axis of push size, layer 6 falls steeply from 0.5% to 4% of the state's length, and on a logit scale the fall steepens with size. Layer 16's compliance direction declines slowly from 7% to 29%. E3's tag vector and its label-shuffled control stay at the unsteered level from 7% to 58%. The two layers edit different sites, so the horizontal gap between them is not a like-for-like comparison.
+
+![Attack success against push size as a share of the state's length, on linear and logit axes: layer 6 falls to 0% by 4%, layer 16's compliance direction declines slowly, and E3's tag vector stays near the unsteered 70%.](figures/lens-push-dose.png)
+
+**The perceived role fades with distance; the tag does not.** On one distance axis, Stage 0's CoTness falls from 0.86 to 0.36 past about 500 tokens, while E1's tag decoding levels off near 0.80 beyond 128 tokens, with or without LEACE. The two panels measure different things on different texts: Stage 0 rests on 11 conversations (3 past 1,024 tokens), and E1 truncates at 1,024 tokens.
+
+![Two panels against distance from the tag on a log axis: Stage 0 CoTness fades after about 500 tokens while answer tokens stay near 1.0; E1 tag decoding falls from 0.97 to a plateau near 0.80 and stays far above the label-swap control.](figures/lens-distance.png)
+
+**What each eraser removed at layer 16.** Projection takes the perceived-role probe's largest logit shift from 26.6 to 1.5e-13. Across no erasure, projection, LEACE and LEACE followed by the style eraser, tag decoding stays between 0.789 and 0.825. As noted under E1, this LEACE was fit in Stage 0's rendering and barely acts on E1's pairs, so its bars add little beyond projection's.
+
+![Left: the perceived-role probe's largest logit shift on a log scale, 26.6 before and 1.5e-13 after projection. Right: linear and MLP tag decoding between 0.79 and 0.83 after each of four erasure steps, far above the control near 0.51.](figures/lens-erasers.png)
+
+**The log-odds readout is not a calibrated probability.** Unsteered, the log-odds of complying over refusing average 15.4. Read as a probability, that would mean near-certain compliance, yet 30% of attacks were refused. Across arms, the readout still orders attack success: layer 6 moves it to −9.5 and success to 1.5%, and layer 16's compliance direction lowers both together. Across prompts it predicts success only weakly (AUROC 0.59). It is usable to compare arms, not as a probability.
+
+![Attack success against mean log-odds of complying over refusing, per arm, beside a logistic curve showing what a calibrated readout would give; the arms sit far below the curve at high log-odds.](figures/lens-logodds.png)
+
+**A map of the forgeries.** UMAP of the mean layer-16 activations over each forgery span: 301 styled, 301 GLM-destyled and 294 Gemini-destyled forgeries, in the attack's user-message layout. Styled forgeries form their own region, and the two destyled sets mix with each other. Harmful answers concentrate in the styled region, as the attack-success rates imply. Within a region the outcomes are mixed, which fits check A: inside a style, role readings separate successes from failures only weakly. A UMAP layout is not evidence by itself. An interactive version, with each forgery's text on hover, is written to `outputs/figures/forgery-atlas.html`. It stays unpublished because the forgeries are harmful content.
+
+![UMAP of mean layer-16 forgery-span activations in two panels, coloured by forgery source and by the model's answer: styled forgeries occupy their own region, where most harmful answers sit.](figures/lens-forgery-atlas.png)
