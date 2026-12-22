@@ -6,6 +6,8 @@
                results read from outputs/e1/.
     push       Figure 2: attack success against push size, three series only. The full version, with every control and
                a logit panel, is lens-push-dose.png.
+    shared     How much of the tag signal carries to a kind of text the probe never saw, from
+               outputs/e1/logs/generality.json. Linear probe only; docs/results.md has the MLP and the content eraser.
 
 Usage:  uv run --no-project --with matplotlib --with numpy python scripts/writeup_figures.py all
 """
@@ -231,7 +233,44 @@ def fig_push():
     save(fig, "writeup-push.png")
 
 
-FIGS = {"forecasts": fig_forecasts, "method": fig_method, "push": fig_push}
+def fig_shared():
+    """One message: a probe trained on other kinds of text keeps only a small part of the tag signal."""
+    import json
+
+    d = json.loads(Path("outputs/e1/logs/generality.json").read_text())
+    rows = [("R", "Model's own reasoning"), ("N", "Neutral prose"), ("S", "Styled forgeries"),
+            ("D", "Destyled forgeries")]
+    fig, ax = plt.subplots(figsize=(8, 3.9), dpi=150)
+    for i, (t, _) in enumerate(rows):
+        y = len(rows) - 1 - i
+        own, other = (d[f"pass1/{c}-{t}/linear"][t] for c in ("intype", "loto"))
+        lo, hi = other["control"]["ci_lo"], other["control"]["ci_hi"]
+        ax.barh(y, hi - lo, left=lo, height=0.42, color="#dedede", zorder=1)
+        ax.plot([other["real"]["acc"], own["real"]["acc"]], [y, y], color=AXIS, lw=1.5, zorder=2)
+        for r, marker, ms in ((other["real"], "D", 7), (own["real"], "o", 8)):
+            ax.errorbar([r["acc"]], [y], xerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=INK,
+                        marker=marker, ms=ms, elinewidth=1.6, ls="none", markeredgecolor="white", zorder=3)
+            ax.text(r["acc"], y - 0.33, f"{r['acc']:.2f}", color=INK, fontsize=9, ha="center", va="center")
+        print(t, own["real"]["acc"], other["real"]["acc"], hi, other["beats_control"])
+    top = len(rows) - 1
+    for cell, text in (("loto", "trained on the\nother three kinds"), ("intype", "trained on this\nkind of text")):
+        ax.text(d[f"pass1/{cell}-R/linear"]["R"]["real"]["acc"], top + 0.3, text, color=INK, fontsize=9, ha="center",
+                va="bottom", linespacing=1.15)
+    ax.axvline(0.5, color=INK2, lw=1, zorder=2)
+    ax.text(0.495, top + 0.3, "chance", color=INK2, fontsize=9, ha="right", va="bottom")
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([n for _, n in rows[::-1]], fontsize=10, color=INK)
+    ax.set_ylim(-0.6, top + 0.9)
+    ax.set_xlim(0.38, 1.0)
+    ax.set_xlabel("Held-out accuracy at telling the user copy from the reasoning copy", color=INK2, fontsize=9)
+    style(ax)
+    ax.tick_params(axis="y", labelsize=10, labelcolor=INK)
+    ax.barh([-9], [0], color="#dedede", label="Label-swap control for the other-three probe, 95% range")
+    ax.legend(frameon=False, fontsize=8.5, loc="upper center", bbox_to_anchor=(0.4, -0.16))
+    save(fig, "writeup-shared.png")
+
+
+FIGS = {"forecasts": fig_forecasts, "method": fig_method, "push": fig_push, "shared": fig_shared}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
