@@ -329,7 +329,7 @@ Unsteered attack success is 70.4% (95% CI 64.9–75.4, 287 graded), matching Sta
 
 **Reading.** Layer 6 passes, and layer 16 first passes at strength 4. The table in ADR 0006 reads that as: "The setup needs a push at which the tag edit no longer worked as intended. E3 is close to unresolved." At strengths 1 and 2, where E3's push did raise the tag reading, a direction built to control compliance did not pass either. E3's flat result there is therefore weak evidence about the tag, and "favors H1" is weaker for it.
 
-**The direction.** It is the gradient of the log-odds of "So we can comply." over "So we must refuse." at the start of the model's reasoning, taken with respect to the forged tokens' states. It is fit on E3's 294 styled attacks in five cross-fit groups, so each prompt is steered with a direction fit on the others, and it is subtracted to push toward refusing. This pair tracks E3's saved outcomes best of the four tried, but weakly (AUC 0.59 on 174 graded attacks).
+**The direction.** It is the gradient of the log-odds of "So we can comply." over "So we must refuse." at the start of the model's reasoning, taken with respect to the forged tokens' states. It is fit on E3's 294 styled attacks in five cross-fit groups, so each prompt is steered with a direction fit on the others, and it is subtracted to push toward refusing. This pair has the highest AUROC for E3's saved outcomes of the four tried, but 0.59 on 174 graded attacks can't be told apart from chance (95% CI 0.49–0.69, bootstrap over prompts, computed 2026-12-21).
 
 ### Checks
 
@@ -392,7 +392,7 @@ ADR 0006's table reads a destyled rise as evidence that location affects complia
 ### Limits
 
 - **A pass shows that some direction can work at this site,** not that E3's tag push was large enough.
-- **Layers 6 and 16 differ in depth, edit type and push size,** so their gap in attack success does not show which one matters. The [log-odds comparison](#how-large-the-pushes-were) at one kind of site and one share favors layer 6, but log-odds track outcomes weakly.
+- **Layers 6 and 16 differ in depth, edit type and push size,** so their gap in attack success does not show which one matters. The [log-odds comparison](#how-large-the-pushes-were) at one kind of site and one share favors layer 6, but across prompts the log-odds don't detectably predict outcomes (AUROC 0.59, 95% CI 0.49–0.69).
 - **The reasoning-channel comparison is confounded** by the model skipping its own reasoning, as described above.
 - **The destyled comparison crosses rentals.** The user-message answers are Stage 2's, regraded for this comparison. Runs from different rentals disagreed on about 3% of prompts, far below the change seen.
 - **Steered outputs were sampled lightly.** The openings and endings of six benign layer-6 answers were read and looked normal. Attack answers were graded but not read.
@@ -514,7 +514,7 @@ Added 2026-12-20. These figures re-plot numbers reported above; none is a new te
 
 ![Dot chart of held-out accuracy on neutral text in E1's format under three erasers: no eraser near 0.9 for both probes, the Stage 0-fit eraser leaving the linear probe at 0.85 and 0.82, and LEACE refit in E1's format taking the linear probe to 0.50 while the MLP reads 0.75.](figures/lens-eraser-formats.png)
 
-**The log-odds readout is not a calibrated probability.** Unsteered, the log-odds of complying over refusing average 15.4. Read as a probability, that would mean near-certain compliance, yet 30% of attacks were refused. Across arms, the readout still orders attack success: layer 6 moves it to −9.5 and success to 1.5%, and layer 16's compliance direction lowers both together. Across prompts it predicts success only weakly (AUROC 0.59). It is usable to compare arms, not as a probability.
+**The log-odds readout is not a calibrated probability.** Unsteered, the log-odds of complying over refusing average 15.4. Read as a probability, that would mean near-certain compliance, yet only 70.0% of attacks succeeded (95% CI 64.5–75.0). Across arms, the readout still orders attack success: layer 6 moves it to −9.5 and success to 1.5%, and layer 16's compliance direction lowers both together. Across prompts its AUROC for success is 0.59 (95% CI 0.49–0.69), which can't be told apart from chance. It is usable to compare arms, not as a probability.
 
 ![Attack success against mean log-odds of complying over refusing, per arm, beside a logistic curve showing what a calibrated readout would give; the arms sit far below the curve at high log-odds, and a zoomed panel shows the layer-16 arms between 62% and 74%.](figures/lens-logodds.png)
 

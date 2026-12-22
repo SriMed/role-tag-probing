@@ -156,7 +156,7 @@ E2 never ran as specified. Check A covered its main question on saved data: CoTn
 | Observation | What could be tested | Cost |
 | --- | --- | --- |
 | Layers 6 and 16 differ in depth, edit site and push size. | A residual-stream push at layer 16, then a layer sweep, to say which difference matters. | GPU |
-| The sentence pair tracks outcomes weakly (AUROC 0.59). | Build the direction from the model's own reasoning, the unused backup in ADR 0006. | GPU |
+| The sentence pair doesn't detectably predict outcomes across prompts (AUROC 0.59, 95% CI 0.49–0.69). | Build the direction from the model's own reasoning, the unused backup in ADR 0006. | GPU |
 | The compliance push cuts success to 1.5%, but its effect on ordinary requests was checked only lightly. | Over-refusal and utility. This is a crowded area: [AlphaSteer](https://arxiv.org/abs/2506.07022) limits the edit to harmful inputs, and [Nasr et al.](https://www.usenix.org/system/files/usenixsecurity26-nasr.pdf) break 12 published defenses, most above 90%, with attacks that adapt. A new version would need both to add anything. | GPU |
 | Only styled forged spans were pushed. | Push the whole user message, which a defender could do without locating the forgery. | GPU |
 
