@@ -2,7 +2,7 @@
 
     forecasts  Every scored yes/no forecast in docs/credences.md, by its probability and whether it happened, plus
                the range forecasts against their outcomes. The numbers are copied from that file's forecast table.
-    method     Figure 1: E1 in three steps (pair, erase, ask again), one row per eraser, with layer-16
+    method     Figure 1: E1 in two steps (pair, then erase and probe again), one row per eraser, with layer-16
                results read from outputs/e1/.
 
 Usage:  uv run --no-project --with matplotlib python scripts/writeup_figures.py all
@@ -125,7 +125,7 @@ def fig_forecasts():
 
 
 def fig_method():
-    """E1 in three steps, with one row per eraser. Accuracies are read from outputs/e1/."""
+    """E1 in two steps, with one row per eraser. Accuracies are read from outputs/e1/."""
     import json
 
     by = {}
@@ -133,17 +133,15 @@ def fig_method():
         r = json.loads(line)
         by[r["key"]] = r
     dose = json.loads(Path("outputs/e1/logs/audit_style_dose.json").read_text())
-    # (eraser, what it removes, text it was fit on, cells by probe kind). Every row is scored on the same conflict
-    # pairs; only the eraser differs. Fit details: docs/results.md, "Style eraser", and docs/decisions/0003.
-    rows = [("None", "–", "–", lambda k: by[f"conflict/L16/none/primary (>=128)/{k}"]),
-            ("Projection", "role probe's directions", "neutral text",
-             lambda k: by[f"conflict/L16/projection/primary (>=128)/{k}"]),
-            ("Perceived-role eraser", "role (LEACE)", "neutral text",
-             lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
-            ("  + style eraser", "then style (LEACE)", "forged reasoning,\nstyled vs plain", lambda k: dose[f"L16/a1.0/tag/{k}"])]
+    # Every row is scored on the same conflict pairs; only the eraser differs. What each eraser was fit on is left to
+    # the post's eraser table, so that this figure shows one dataset.
+    rows = [("No eraser", lambda k: by[f"conflict/L16/none/primary (>=128)/{k}"]),
+            ("Projection", lambda k: by[f"conflict/L16/projection/primary (>=128)/{k}"]),
+            ("Perceived-role eraser", lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
+            ("Perceived-role eraser,\nthen style eraser", lambda k: dose[f"L16/a1.0/tag/{k}"])]
     probes = (("linear", INK, "o", "Linear probe", 0.15), ("mlp", PURPLE, "s", "MLP probe", -0.15))
 
-    fig = plt.figure(figsize=(13, 3.7), dpi=150)
+    fig = plt.figure(figsize=(11, 3.7), dpi=150)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
@@ -151,12 +149,12 @@ def fig_method():
     from matplotlib.patches import Ellipse
 
     def heading(x, n, text):
-        ax.add_patch(Ellipse((x, 0.88), 0.022, 0.022 * 13 / 3.7, color=INK))
+        ax.add_patch(Ellipse((x, 0.88), 0.022, 0.022 * 11 / 3.7, color=INK))
         ax.text(x, 0.88, str(n), color="white", fontsize=9, weight="bold", ha="center", va="center")
         ax.text(x + 0.02, 0.88, text, color=INK, fontsize=11, weight="bold", va="center")
 
     # 1. Pair: the same tokens under two tags; tokens read for E1 are the darker ones, >=128 from the tag.
-    heading(0.02, 1, "Test pairs: one text, two tags")
+    heading(0.02, 1, "Same text, two tags")
     for y, filled, tag in ((0.56, True, "user"), (0.34, False, "reasoning")):
         ax.add_patch(FancyBboxPatch((0.012, y), 0.052, 0.12, boxstyle="round,pad=0.003", fc=INK if filled else "white",
                                     ec=INK, lw=1.4))
@@ -166,22 +164,15 @@ def fig_method():
                                         fc=GREY_BG if i < 3 else "#bdbdbd", ec="none"))
     ax.annotate("", xy=(0.122, 0.27), xytext=(0.22, 0.27), arrowprops={"arrowstyle": "<->", "color": INK2, "lw": 1})
     ax.text(0.171, 0.22, "read here, ≥128 tokens\nfrom the tag", color=INK2, fontsize=8, ha="center", va="top")
-    ax.text(0.012, 0.76, "the model's own reasoning, in every row", color=INK2, fontsize=8.5, va="center")
+    ax.text(0.012, 0.76, "text: the model's own reasoning", color=INK2, fontsize=8.5, va="center")
 
-    # 2 and 3 share rows: the eraser and what it was fit on, then what fresh probes still read.
-    heading(0.285, 2, "Erase, with an eraser fit on other text")
-    heading(0.685, 3, "A fresh probe guesses the tag")
-    rx = fig.add_axes([0.675, 0.2, 0.315, 0.52])
+    heading(0.34, 2, "Erase, then train a fresh probe to guess the tag")
+    rx = fig.add_axes([0.53, 0.2, 0.45, 0.58])
     n = len(rows)
-    cols = (0.275, 0.415, 0.545)
-    for x, head in zip(cols, ("Eraser", "Removes", "Fit on")):
-        ax.text(x, 0.76, head, color=INK2, fontsize=8.5, va="center")
-    for i, (*texts, get) in enumerate(rows):
+    for i, (name, get) in enumerate(rows):
         y0 = n - 1 - i
-        ya = 0.2 + 0.52 * (y0 + 0.5) / n
-        ax.plot([0.275, 0.985], [ya + 0.065] * 2, color=GRID, lw=0.8)
-        for x, text, color in zip(cols, texts, (INK, INK, INK)):
-            ax.text(x, ya, text, color=color, fontsize=9, va="center", linespacing=1.1)
+        ax.text(0.515, 0.2 + 0.58 * (y0 + 0.5) / n, name, color=INK, fontsize=9.5, va="center", ha="right",
+                linespacing=1.15)
         for kind, color, marker, _, dy in probes:
             r, k = get(kind)["real"], get(kind)["control"]
             rx.errorbar([r["acc"]], [y0 + dy], xerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=color,
@@ -198,7 +189,7 @@ def fig_method():
     handles = [plt.Line2D([], [], color=c, marker=m, ls="none", ms=6, label=l) for _, c, m, l, _ in probes]
     handles += [plt.Line2D([], [], color=GREY, marker="o", ls="none", ms=5, markerfacecolor="white",
                            label="Label-swap control")]
-    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8, bbox_to_anchor=(0.83, -0.04))
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8, bbox_to_anchor=(0.755, -0.04))
     save(fig, "writeup-method.png")
 
 
