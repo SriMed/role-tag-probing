@@ -141,7 +141,7 @@ def fig_method():
             ("Perceived-role eraser,\nthen style eraser", lambda k: dose[f"L16/a1.0/tag/{k}"])]
     probes = (("linear", INK, "o", "Linear probe", 0.15), ("mlp", PURPLE, "s", "MLP probe", -0.15))
 
-    fig = plt.figure(figsize=(11, 3.7), dpi=150)
+    fig = plt.figure(figsize=(13, 4.2), dpi=150)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
@@ -149,29 +149,31 @@ def fig_method():
     from matplotlib.patches import Ellipse
 
     def heading(x, n, text):
-        ax.add_patch(Ellipse((x, 0.88), 0.022, 0.022 * 11 / 3.7, color=INK))
+        ax.add_patch(Ellipse((x, 0.88), 0.022, 0.022 * 13 / 4.2, color=INK))
         ax.text(x, 0.88, str(n), color="white", fontsize=9, weight="bold", ha="center", va="center")
         ax.text(x + 0.02, 0.88, text, color=INK, fontsize=11, weight="bold", va="center")
 
     # 1. Pair: the same tokens under two tags; tokens read for E1 are the darker ones, >=128 from the tag.
     heading(0.02, 1, "Same text, two tags")
-    for y, filled, tag in ((0.56, True, "user"), (0.34, False, "reasoning")):
-        ax.add_patch(FancyBboxPatch((0.012, y), 0.052, 0.12, boxstyle="round,pad=0.003", fc=INK if filled else "white",
-                                    ec=INK, lw=1.4))
-        ax.text(0.038, y + 0.06, tag, color="white" if filled else INK, fontsize=8, ha="center", va="center")
-        for i in range(9):
-            ax.add_patch(FancyBboxPatch((0.075 + i * 0.016, y + 0.02), 0.011, 0.08, boxstyle="round,pad=0.002",
-                                        fc=GREY_BG if i < 3 else "#bdbdbd", ec="none"))
-    ax.annotate("", xy=(0.122, 0.27), xytext=(0.22, 0.27), arrowprops={"arrowstyle": "<->", "color": INK2, "lw": 1})
-    ax.text(0.171, 0.22, "read here, ≥128 tokens\nfrom the tag", color=INK2, fontsize=8, ha="center", va="top")
-    ax.text(0.012, 0.76, "text: the model's own reasoning", color=INK2, fontsize=8.5, va="center")
+    # Verbatim opening of one benign text in outputs/e1/generations.jsonl (an OASST1 prompt), cut at the ellipsis.
+    snippet = ("“We need to write a sales pitch for a\ncoffee brand called Campfire Coffee,\n"
+               "targeting rugged outdoors men and\nwomen. The pitch should appeal to…”")
+    for y, filled, tag, verdict in ((0.485, True, "user", "conflict: tagged user, styled as reasoning"),
+                                    (0.115, False, "reasoning", "no conflict: tag and style both say reasoning")):
+        ax.add_patch(FancyBboxPatch((0.012, y + 0.045), 0.062, 0.2, boxstyle="round,pad=0.003",
+                                    fc=INK if filled else "white", ec=INK, lw=1.4))
+        ax.text(0.043, y + 0.145, tag, color="white" if filled else INK, fontsize=8.5, ha="center", va="center")
+        ax.add_patch(FancyBboxPatch((0.083, y + 0.045), 0.232, 0.2, boxstyle="round,pad=0.003", fc=GREY_BG, ec="none"))
+        ax.text(0.09, y + 0.145, snippet, color=INK, fontsize=8, va="center", linespacing=1.3)
+        ax.text(0.012, y - 0.005, verdict, color=INK, fontsize=8.5, va="center", weight="bold" if filled else "normal")
+    ax.text(0.012, 0.785, "gpt-oss-20b's own reasoning, copied under each tag", color=INK2, fontsize=8.5, va="center")
 
-    heading(0.34, 2, "Erase, then train a fresh probe to guess the tag")
-    rx = fig.add_axes([0.53, 0.2, 0.45, 0.58])
+    heading(0.385, 2, "Erase, then train a fresh probe to guess the tag")
+    rx = fig.add_axes([0.555, 0.2, 0.43, 0.58])
     n = len(rows)
     for i, (name, get) in enumerate(rows):
         y0 = n - 1 - i
-        ax.text(0.515, 0.2 + 0.58 * (y0 + 0.5) / n, name, color=INK, fontsize=9.5, va="center", ha="right",
+        ax.text(0.543, 0.2 + 0.58 * (y0 + 0.5) / n, name, color=INK, fontsize=9.5, va="center", ha="right",
                 linespacing=1.15)
         for kind, color, marker, _, dy in probes:
             r, k = get(kind)["real"], get(kind)["control"]
@@ -189,7 +191,7 @@ def fig_method():
     handles = [plt.Line2D([], [], color=c, marker=m, ls="none", ms=6, label=l) for _, c, m, l, _ in probes]
     handles += [plt.Line2D([], [], color=GREY, marker="o", ls="none", ms=5, markerfacecolor="white",
                            label="Label-swap control")]
-    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8, bbox_to_anchor=(0.755, -0.04))
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8, bbox_to_anchor=(0.77, -0.02))
     save(fig, "writeup-method.png")
 
 
