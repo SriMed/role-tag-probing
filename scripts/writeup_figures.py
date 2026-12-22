@@ -4,9 +4,9 @@
                the range forecasts against their outcomes. The numbers are copied from that file's forecast table.
     method     Figure 1: E1 in two steps (pair, then erase and probe again), one row per eraser, with layer-16
                results read from outputs/e1/.
-    push       Figure 2: attack success against push size, three series only. The full version, with every control and
+    push       Figure 3: attack success against push size, three series only. The full version, with every control and
                a logit panel, is lens-push-dose.png.
-    shared     How much of the tag signal carries to a kind of text the probe never saw, from
+    shared     Figure 2: how much of the tag signal carries to a kind of text the probe never saw, from
                outputs/e1/logs/generality.json. Linear probe only; docs/results.md has the MLP and the content eraser.
 
 Usage:  uv run --no-project --with matplotlib --with numpy python scripts/writeup_figures.py all
