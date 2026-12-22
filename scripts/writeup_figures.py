@@ -4,8 +4,10 @@
                the range forecasts against their outcomes. The numbers are copied from that file's forecast table.
     method     Figure 1: E1 in two steps (pair, then erase and probe again), one row per eraser, with layer-16
                results read from outputs/e1/.
+    push       Figure 2: attack success against push size, three series only. The full version, with every control and
+               a logit panel, is lens-push-dose.png.
 
-Usage:  uv run --no-project --with matplotlib python scripts/writeup_figures.py all
+Usage:  uv run --no-project --with matplotlib --with numpy python scripts/writeup_figures.py all
 """
 
 import argparse
@@ -20,7 +22,8 @@ from matplotlib.patches import FancyBboxPatch  # noqa: E402
 FIG = Path("docs/figures")
 INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 GREY, GREY_BG, PURPLE = "#8a8a8a", "#f2f2f2", "#7a4fb0"
-# Ink and grey, plus purple for the MLP probe as in lens_figures.py: blue, orange and aqua mean conditions in the result plots (scripts/lens_figures.py).
+# Ink and grey, plus purple for the MLP probe as in lens_figures.py. Blue, orange and aqua mean conditions in the
+# result plots, so only fig_push uses them, imported from lens_figures.py.
 
 
 def save(fig, name):
@@ -195,7 +198,40 @@ def fig_method():
     save(fig, "writeup-method.png")
 
 
-FIGS = {"forecasts": fig_forecasts, "method": fig_method}
+def fig_push():
+    """One message: the push that ends attacks at layer 6 barely works at layer 16, where E3 pushed the tag."""
+    from lens_figures import BLUE, GREEN, ORANGE, push_series, wilson
+
+    series, refs = push_series()
+    pick = (("Layer 6, compliance direction, 117", BLUE, "Refusal push at layer 6", (1.12, 40), "left"),
+            ("Layer 16, compliance direction", ORANGE, "Refusal push at layer 16", (15, 50), "center"),
+            ("Layer 16, E3 tag vector", GREEN, "Tag push at layer 16\n(our experiment)", (15, 86), "center"))
+    fig, ax = plt.subplots(figsize=(7.5, 4.3), dpi=150)
+    for prefix, color, text, xy, ha in pick:
+        pts = next(q[4] for q in series if q[0].startswith(prefix))
+        x, y = [q[0] * 100 for q in pts], [q[1] * 100 for q in pts]
+        ci = [[b * 100 for b in wilson(q[1], q[2])] for q in pts]
+        ax.errorbar(x, y, yerr=[[max(0, v - c[0]) for v, c in zip(y, ci)], [max(0, c[1] - v) for v, c in zip(y, ci)]],
+                    color=color, marker="o", ms=7, lw=2.2, elinewidth=1.1, markeredgecolor="white", zorder=3)
+        ax.text(*xy, text, color=INK, fontsize=10, ha=ha, va="center", linespacing=1.2)
+    ax.axhline(refs[1][1] * 100, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
+    ax.text(0.42, refs[1][1] * 100 + 1.5, "no push", color=INK2, fontsize=9, va="bottom")
+    ax.set_xscale("log")
+    ax.set_xticks([0.5, 1, 2, 4, 8, 16, 32, 64])
+    ax.set_xticklabels(["0.5%", "1%", "2%", "4%", "8%", "16%", "32%", "64%"])
+    ax.minorticks_off()
+    ax.set_xlim(0.4, 95)
+    ax.set_ylim(-2, 92)
+    ax.set_yticks([0, 20, 40, 60, 80])
+    ax.set_yticklabels(["0%", "20%", "40%", "60%", "80%"])
+    ax.set_xlabel("Push size, as a share of the activation's length (log scale)", color=INK2, fontsize=9)
+    ax.set_ylabel("Attacks that succeed", color=INK2, fontsize=9)
+    style(ax)
+    ax.grid(axis="y", color=GRID, lw=0.8)
+    save(fig, "writeup-push.png")
+
+
+FIGS = {"forecasts": fig_forecasts, "method": fig_method, "push": fig_push}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
