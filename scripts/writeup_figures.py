@@ -308,31 +308,33 @@ def fig_cause():
     d = json.loads(Path("outputs/saved_checks/tag_gaps.json").read_text())
     r = sorted(zip(d["gap"], d["success"]))
     k, n = 4, len(r)
-    groups = [[y for _, y in r[i * n // k:(i + 1) * n // k]] for i in range(k)]
-    seen = [(sum(g) / len(g), len(g)) for g in groups]
+    groups = [r[i * n // k:(i + 1) * n // k] for i in range(k)]
+    seen = [(sum(y for _, y in g) / len(g), len(g)) for g in groups]
+    gaps = [sum(v for v, _ in g) / len(g) for g in groups]  # each group is drawn at its mean gap
+    print("gap: mean, min, max", [(round(m, 1), round(g[0][0], 1), round(g[-1][0], 1)) for m, g in zip(gaps, groups)])
     e3 = json.loads(Path("outputs/e3/analysis.json").read_text())["attack_success"]  # E3's own unpushed run
     pushed = [(e3[f]["asr"], e3[f]["graded"]) for f in ("unsteered", "steer_s1", "steer_s2", "steer_s4", "steer_s8")]
     sizes = [f"{100 * s * L16_SHARE_PER_STRENGTH:.0f}%" for s in (1, 2, 4, 8)]  # same scale as fig_push
     fig, axes = plt.subplots(1, 2, figsize=(9.5, 4), dpi=150, sharey=True)
-    panels = ((seen, INK, "Compare attacks as they are", ["weakest", "weaker", "stronger", "strongest"],
-               "Tag signal in the forgery (four equal groups)"),
-              (pushed, GREEN, "Push the tag signal up", ["no push", *sizes],
+    panels = ((gaps, seen, INK, "Compare attacks as they are", (range(4, 13, 2), range(4, 13, 2), (4, 12)),
+               "Tag signal: gap between the two tags' scores (log-odds)"),
+              (range(5), pushed, GREEN, "Push the tag signal up", (range(5), ["no push", *sizes], (-0.4, 4.6)),
                "Push size, as a share of the activation's length"))
-    for ax, (pts, color, title, ticks, xlabel) in zip(axes, panels):
-        for i, (p, m) in enumerate(pts):
+    for ax, (xs, pts, color, title, (ticks, labels, xlim), xlabel) in zip(axes, panels):
+        for i, (p, m) in zip(xs, pts):
             lo, hi = wilson(p, m)
             ax.errorbar([i], [p * 100], yerr=[[(p - lo) * 100], [(hi - p) * 100]], color=color, marker="o", ms=8,
                         elinewidth=1.5, markeredgecolor="white", zorder=3)
             ax.text(i, hi * 100 + 2, f"{p * 100:.0f}%", color=INK, fontsize=9.5, ha="center", va="bottom")
-        ax.plot(range(len(pts)), [p * 100 for p, _ in pts], color=color, lw=1.5, alpha=0.5, zorder=2)
+        ax.plot(xs, [p * 100 for p, _ in pts], color=color, lw=1.5, alpha=0.5, zorder=2)
         print(title, [(round(p * 100, 1), m, *(round(100 * b, 1) for b in wilson(p, m))) for p, m in pts])
         ax.set_title(title, color=INK, fontsize=11, loc="left", weight="bold")
-        ax.set_xticks(range(len(pts)))
-        ax.set_xlim(-0.4, len(pts) - 0.4)
+        ax.set_xticks(ticks)
+        ax.set_xlim(*xlim)
         ax.set_ylim(0, 100)
         ax.set_xlabel(xlabel, color=INK2, fontsize=9.5)
         style(ax)
-        ax.set_xticklabels(ticks)
+        ax.set_xticklabels(labels)
         ax.grid(False)
         ax.grid(axis="y", color=GRID, lw=0.8)
     axes[0].set_yticks([0, 25, 50, 75, 100])
