@@ -303,7 +303,7 @@ def fig_cause():
     """One message: a stronger tag signal goes with failed attacks, yet strengthening it doesn't make attacks fail."""
     import json
 
-    from lens_figures import GREEN, wilson
+    from lens_figures import GREEN, L16_SHARE_PER_STRENGTH, wilson
 
     d = json.loads(Path("outputs/saved_checks/tag_gaps.json").read_text())
     r = sorted(zip(d["gap"], d["success"]))
@@ -312,10 +312,12 @@ def fig_cause():
     seen = [(sum(g) / len(g), len(g)) for g in groups]
     e3 = json.loads(Path("outputs/e3/analysis.json").read_text())["attack_success"]  # E3's own unpushed run
     pushed = [(e3[f]["asr"], e3[f]["graded"]) for f in ("unsteered", "steer_s1", "steer_s2", "steer_s4", "steer_s8")]
+    sizes = [f"{100 * s * L16_SHARE_PER_STRENGTH:.0f}%" for s in (1, 2, 4, 8)]  # same scale as fig_push
     fig, axes = plt.subplots(1, 2, figsize=(9.5, 4), dpi=150, sharey=True)
-    panels = ((seen, INK, "Compare attacks as they are", ["weakest\nquarter", "", "", "strongest\nquarter"],
-               "Tag signal in the forgery (tag gap)"),
-              (pushed, GREEN, "Push the tag signal up", ["no\npush", "1", "2", "4", "8"], "Push strength at layer 16"))
+    panels = ((seen, INK, "Compare attacks as they are", ["weakest", "weaker", "stronger", "strongest"],
+               "Tag signal in the forgery (four equal groups)"),
+              (pushed, GREEN, "Push the tag signal up", ["no push", *sizes],
+               "Push size, as a share of the activation's length"))
     for ax, (pts, color, title, ticks, xlabel) in zip(axes, panels):
         for i, (p, m) in enumerate(pts):
             lo, hi = wilson(p, m)
