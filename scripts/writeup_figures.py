@@ -8,6 +8,8 @@
                a logit panel, is lens-push-dose.png.
     shared     Figure 2: how much of the tag signal carries to a kind of text the probe never saw, from
                outputs/e1/logs/generality.json. Linear probe only; docs/results.md has the MLP and the content eraser.
+    scope      Lesson 1: the pairs of role tags the hypotheses cover against the one pair tested. A diagram, not data;
+               the tested pair is from "Constraints on generality" in docs/results.md.
 
 Usage:  uv run --no-project --with matplotlib --with numpy python scripts/writeup_figures.py all
 """
@@ -270,7 +272,32 @@ def fig_shared():
     save(fig, "writeup-shared.png")
 
 
-FIGS = {"forecasts": fig_forecasts, "method": fig_method, "push": fig_push, "shared": fig_shared}
+def fig_scope():
+    """One message: the hypotheses were about role tags in general, but only one pair of tags was tested."""
+    roles = ["user", "reasoning", "assistant", "tool", "system"]
+    tested = {("user", "reasoning")}
+    fig, ax = plt.subplots(figsize=(7.2, 4.1), dpi=150)
+    n = len(roles) - 1
+    for i in range(n):
+        for j in range(i + 1):
+            hit = (roles[j], roles[i + 1]) in tested
+            ax.add_patch(FancyBboxPatch((j + 0.06, n - 1 - i + 0.06), 0.88, 0.88, boxstyle="round,pad=0,rounding_size=0.06",
+                                        fc=INK if hit else GREY_BG, ec=INK if hit else AXIS, lw=1.2))
+        ax.text(-0.12, n - 0.5 - i, roles[i + 1], color=INK, fontsize=9, ha="right", va="center")
+        ax.text(i + 0.5, -0.12, roles[i], color=INK, fontsize=9, ha="center", va="top")
+    line = dict(arrowstyle="-", color=INK2, lw=1)
+    ax.annotate("What I tested:\n1 pair of tags", xy=(0.96, n - 0.5), xytext=(1.75, n - 0.5), color=INK, fontsize=11,
+                weight="bold", va="center", arrowprops=line, linespacing=1.3)
+    ax.annotate("What my hypotheses\ncovered: all 10 pairs", xy=(2.96, 1.5), xytext=(3.5, 2.1), color=INK, fontsize=11,
+                va="center", arrowprops=line, linespacing=1.3)
+    ax.set_xlim(-1.1, 5.7)
+    ax.set_ylim(-0.5, n + 0.05)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    save(fig, "writeup-scope.png")
+
+
+FIGS = {"forecasts": fig_forecasts, "method": fig_method, "push": fig_push, "shared": fig_shared, "scope": fig_scope}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
