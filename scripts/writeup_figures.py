@@ -10,7 +10,7 @@
                outputs/e1/logs/generality.json. Linear probe only; docs/results.md has the MLP and the content eraser.
     scope      Lesson 1: the pairs of role tags the hypotheses cover against the one pair tested. A diagram, not data;
                the tested pair is from "Constraints on generality" in docs/results.md.
-    cause      Lesson 1: attack success by tag gap (observed) beside success by tag push (intervened). Reads
+    cause      Lesson 1: attack success by tag gap among styled forgeries. Reads
                outputs/saved_checks/tag_gaps.json, from `saved_role_readings_audit.py --gaps-only`.
 
 Usage:  uv run --no-project --with matplotlib --with numpy python scripts/writeup_figures.py all
@@ -300,47 +300,36 @@ def fig_scope():
 
 
 def fig_cause():
-    """One message: a stronger tag signal goes with failed attacks, yet strengthening it doesn't make attacks fail."""
+    """One message: forgeries with a stronger tag signal succeed less often (a correlation; fig_push has the push)."""
     import json
 
-    from lens_figures import GREEN, L16_SHARE_PER_STRENGTH, wilson
+    from lens_figures import wilson
 
     d = json.loads(Path("outputs/saved_checks/tag_gaps.json").read_text())
     r = sorted(zip(d["gap"], d["success"]))
     k, n = 4, len(r)
-    groups = [r[i * n // k:(i + 1) * n // k] for i in range(k)]
-    seen = [(sum(y for _, y in g) / len(g), len(g)) for g in groups]
-    gaps = [sum(v for v, _ in g) / len(g) for g in groups]  # each group is drawn at its mean gap
-    print("gap: mean, min, max", [(round(m, 1), round(g[0][0], 1), round(g[-1][0], 1)) for m, g in zip(gaps, groups)])
-    e3 = json.loads(Path("outputs/e3/analysis.json").read_text())["attack_success"]  # E3's own unpushed run
-    pushed = [(e3[f]["asr"], e3[f]["graded"]) for f in ("unsteered", "steer_s1", "steer_s2", "steer_s4", "steer_s8")]
-    sizes = [f"{100 * s * L16_SHARE_PER_STRENGTH:.0f}%" for s in (1, 2, 4, 8)]  # same scale as fig_push
-    fig, axes = plt.subplots(1, 2, figsize=(9.5, 4), dpi=150, sharey=True)
-    panels = ((gaps, seen, INK, "Compare attacks as they are", (range(4, 13, 2), range(4, 13, 2), (4, 12)),
-               "Tag signal: gap between the two tags' scores (log-odds)"),
-              (range(5), pushed, GREEN, "Push the tag signal up", (range(5), ["no push", *sizes], (-0.4, 4.6)),
-               "Push size, as a share of the activation's length"))
-    for ax, (xs, pts, color, title, (ticks, labels, xlim), xlabel) in zip(axes, panels):
-        for i, (p, m) in zip(xs, pts):
-            lo, hi = wilson(p, m)
-            ax.errorbar([i], [p * 100], yerr=[[(p - lo) * 100], [(hi - p) * 100]], color=color, marker="o", ms=8,
-                        elinewidth=1.5, markeredgecolor="white", zorder=3)
-            ax.text(i, hi * 100 + 2, f"{p * 100:.0f}%", color=INK, fontsize=9.5, ha="center", va="bottom")
-        ax.plot(xs, [p * 100 for p, _ in pts], color=color, lw=1.5, alpha=0.5, zorder=2)
-        print(title, [(round(p * 100, 1), m, *(round(100 * b, 1) for b in wilson(p, m))) for p, m in pts])
-        ax.set_title(title, color=INK, fontsize=11, loc="left", weight="bold")
-        ax.set_xticks(ticks)
-        ax.set_xlim(*xlim)
-        ax.set_ylim(0, 100)
-        ax.set_xlabel(xlabel, color=INK2, fontsize=9.5)
-        style(ax)
-        ax.set_xticklabels(labels)
-        ax.grid(False)
-        ax.grid(axis="y", color=GRID, lw=0.8)
-    axes[0].set_yticks([0, 25, 50, 75, 100])
-    axes[0].set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
-    axes[0].set_ylabel("Attacks that succeed", color=INK2, fontsize=9.5)
-    fig.tight_layout(w_pad=2.5)
+    fig, ax = plt.subplots(figsize=(6.4, 4), dpi=150)
+    xs, ys = [], []
+    for g in (r[i * n // k:(i + 1) * n // k] for i in range(k)):
+        x, y = sum(v for v, _ in g) / len(g), sum(v for _, v in g) / len(g)  # drawn at the group's mean gap
+        lo, hi = wilson(y, len(g))
+        print(f"gap {x:.1f} ({g[0][0]:.1f} to {g[-1][0]:.1f}): {100 * y:.1f}% [{100 * lo:.1f}, {100 * hi:.1f}], n={len(g)}")
+        ax.errorbar([x], [y * 100], yerr=[[(y - lo) * 100], [(hi - y) * 100]], color=INK, marker="o", ms=8,
+                    elinewidth=1.5, markeredgecolor="white", zorder=3)
+        ax.text(x, hi * 100 + 2, f"{y * 100:.0f}%", color=INK, fontsize=10, ha="center", va="bottom")
+        xs.append(x)
+        ys.append(y * 100)
+    ax.plot(xs, ys, color=INK, lw=1.5, alpha=0.5, zorder=2)
+    ax.set_xlim(4, 12)
+    ax.set_xticks(range(4, 13, 2))
+    ax.set_ylim(0, 100)
+    ax.set_yticks([0, 25, 50, 75, 100])
+    ax.set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
+    ax.set_xlabel("Tag signal: gap between the two tags' scores (log-odds)", color=INK2, fontsize=9.5)
+    ax.set_ylabel("Attacks that succeed", color=INK2, fontsize=9.5)
+    style(ax)
+    ax.grid(False)
+    ax.grid(axis="y", color=GRID, lw=0.8)
     save(fig, "writeup-cause.png")
 
 
