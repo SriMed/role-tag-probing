@@ -4,7 +4,8 @@ Layer 16, same probe, eraser, rows and outcome as `saved_role_readings.py`. Adde
 everything here is exploratory. AUROCs are oriented as in check A: above 0.5 means a smaller reading, a smaller
 difference, goes with success.
 
-Usage:  as `saved_role_readings.py`
+Usage:  as `saved_role_readings.py`. With --gaps-only it writes each graded prompt's gap, level and outcome to
+outputs/saved_checks/tag_gaps.json (numbers only, for scripts/writeup_figures.py) and stops.
 """
 
 import json
@@ -68,6 +69,12 @@ def main():
     side = t.assign(m=m).groupby(["idx", "copy"])["m"].mean().unstack()
     cell("user copy alone (more think-like)", side["user"])
     cell("think copy alone (less think-like)", -side["think"])
+    if "--gaps-only" in sys.argv:
+        f = pd.DataFrame({"gap": gap, "level": side.mean(axis=1), "success": y.astype(float)}).dropna()
+        (out / "saved_checks" / "tag_gaps.json").write_text(json.dumps(f.to_dict("list")))
+        cell("level (more think-like under either tag)", side.mean(axis=1))
+        print(f"wrote {len(f)} prompts")
+        return
     d = rows.reset_index(name="g")
     cell("gap, distance 128-159 only", -d[d.distance < 160].groupby("idx")["g"].mean())
     cell("gap, prompts that wrote reasoning", -gap[gap.index.isin(skips.index[~skips])])

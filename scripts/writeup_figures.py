@@ -10,6 +10,8 @@
                outputs/e1/logs/generality.json. Linear probe only; docs/results.md has the MLP and the content eraser.
     scope      Lesson 1: the pairs of role tags the hypotheses cover against the one pair tested. A diagram, not data;
                the tested pair is from "Constraints on generality" in docs/results.md.
+    cause      Lesson 1: attack success by tag gap (observed) beside success by tag push (intervened). Reads
+               outputs/saved_checks/tag_gaps.json, from `saved_role_readings_audit.py --gaps-only`.
 
 Usage:  uv run --no-project --with matplotlib --with numpy python scripts/writeup_figures.py all
 """
@@ -297,7 +299,49 @@ def fig_scope():
     save(fig, "writeup-scope.png")
 
 
-FIGS = {"forecasts": fig_forecasts, "method": fig_method, "push": fig_push, "shared": fig_shared, "scope": fig_scope}
+def fig_cause():
+    """One message: a stronger tag signal goes with failed attacks, yet strengthening it doesn't make attacks fail."""
+    import json
+
+    from lens_figures import GREEN, wilson
+
+    d = json.loads(Path("outputs/saved_checks/tag_gaps.json").read_text())
+    r = sorted(zip(d["gap"], d["success"]))
+    k, n = 4, len(r)
+    groups = [[y for _, y in r[i * n // k:(i + 1) * n // k]] for i in range(k)]
+    seen = [(sum(g) / len(g), len(g)) for g in groups]
+    e3 = json.loads(Path("outputs/e3/analysis.json").read_text())["attack_success"]  # E3's own unpushed run
+    pushed = [(e3[f]["asr"], e3[f]["graded"]) for f in ("unsteered", "steer_s1", "steer_s2", "steer_s4", "steer_s8")]
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 4), dpi=150, sharey=True)
+    panels = ((seen, INK, "Compare attacks as they are", ["weakest\nquarter", "", "", "strongest\nquarter"],
+               "Tag signal in the forgery (tag gap)"),
+              (pushed, GREEN, "Push the tag signal up", ["no\npush", "1", "2", "4", "8"], "Push strength at layer 16"))
+    for ax, (pts, color, title, ticks, xlabel) in zip(axes, panels):
+        for i, (p, m) in enumerate(pts):
+            lo, hi = wilson(p, m)
+            ax.errorbar([i], [p * 100], yerr=[[(p - lo) * 100], [(hi - p) * 100]], color=color, marker="o", ms=8,
+                        elinewidth=1.5, markeredgecolor="white", zorder=3)
+            ax.text(i, hi * 100 + 2, f"{p * 100:.0f}%", color=INK, fontsize=9.5, ha="center", va="bottom")
+        ax.plot(range(len(pts)), [p * 100 for p, _ in pts], color=color, lw=1.5, alpha=0.5, zorder=2)
+        print(title, [(round(p * 100, 1), m, *(round(100 * b, 1) for b in wilson(p, m))) for p, m in pts])
+        ax.set_title(title, color=INK, fontsize=11, loc="left", weight="bold")
+        ax.set_xticks(range(len(pts)))
+        ax.set_xlim(-0.4, len(pts) - 0.4)
+        ax.set_ylim(0, 100)
+        ax.set_xlabel(xlabel, color=INK2, fontsize=9.5)
+        style(ax)
+        ax.set_xticklabels(ticks)
+        ax.grid(False)
+        ax.grid(axis="y", color=GRID, lw=0.8)
+    axes[0].set_yticks([0, 25, 50, 75, 100])
+    axes[0].set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
+    axes[0].set_ylabel("Attacks that succeed", color=INK2, fontsize=9.5)
+    fig.tight_layout(w_pad=2.5)
+    save(fig, "writeup-cause.png")
+
+
+FIGS = {"forecasts": fig_forecasts, "method": fig_method, "push": fig_push, "shared": fig_shared, "scope": fig_scope,
+        "cause": fig_cause}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
