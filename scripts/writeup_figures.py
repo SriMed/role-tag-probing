@@ -2,15 +2,15 @@
 
     forecasts  Every scored yes/no forecast in docs/credences.md, by its probability and whether it happened, plus
                the range forecasts against their outcomes. The numbers are copied from that file's forecast table.
-    pair       Figure 1, part 1: one conflict pair, the same text under the user and the reasoning tag. A diagram.
-    erasers    Figure 1, part 2: erase, then probe again, one row per eraser, with layer-16 results from outputs/e1/.
-    push       Figure 3: attack success against steering strength, three series only. The full version, with every control and
-               a logit panel, is lens-push-dose.png.
-    shared     Figure 2: how much of the tag signal carries to a kind of text the probe never saw, from
+    pair       One conflict pair: the same text under the user and the reasoning tag. A diagram.
+    erasers    Erase, then probe again: one row per eraser, with layer-16 results from outputs/e1/.
+    push       Attack success against steering strength, three series only. The full version, with every control
+               and a logit panel, is lens-push-dose.png.
+    shared     How much of the tag signal carries to a kind of text the probe never saw, from
                outputs/e1/logs/generality.json. Linear probe only; docs/results.md has the MLP and the content eraser.
-    scope      Lesson 1: the pairs of role tags the hypotheses cover against the one pair tested. A diagram, not data;
+    scope      The pairs of role tags the hypotheses cover against the one pair tested. A diagram, not data;
                the tested pair is from "Constraints on generality" in docs/results.md.
-    cause      Lesson 1: attack success by tag gap among styled forgeries. Reads
+    cause      Attack success by tag gap among styled forgeries. Reads
                outputs/saved_checks/tag_gaps.json, from `saved_role_readings_audit.py --gaps-only`.
 
 Usage:  uv run --no-project --with matplotlib --with numpy python scripts/writeup_figures.py all
@@ -130,7 +130,7 @@ def fig_forecasts():
     print(f"Brier {brier:.3f} over {len(BINARY)} forecasts")
 
 
-# --- pair and erasers (Figure 1, two images) -----------------------------------------------------------------
+# --- pair and erasers -----------------------------------------------------------------------------------------
 
 
 def fig_pair():
