@@ -283,9 +283,9 @@ The rerun's destyled forgery activations (38,483 tokens, layers 8, 12, 16 and 20
 
 ## E3: steering along the tag direction does not lower attack success
 
-E3 pushes forged-reasoning tokens along the user-minus-think tag direction at layer 16 and asks whether attacks then succeed less often ([ADR 0005](decisions/0005-e3-specification.md), amended before any data). It ran on 2026-12-15: 36 arms and 9,270 answers, with no grade missing. Scripts: `scripts/e3_steer.py`, `e3_grade.py` and `e3_analyze.py`.
+E3 steers forged-reasoning tokens along the user-minus-think tag direction at layer 16 and asks whether attacks then succeed less often ([ADR 0005](decisions/0005-e3-specification.md), amended before any data). It ran on 2026-12-15: 36 arms and 9,270 answers, with no grade missing. Scripts: `scripts/e3_steer.py`, `e3_grade.py` and `e3_analyze.py`.
 
-**Reading.** The engagement gate passes, and no strength beats its control. Under ADR 0005's table this outcome reads as favoring H1 at this layer: the tag signal is readable, but boosting it did not sway compliance. A positive control run afterwards weakens that reading: E3 is close to unresolved, because a direction built to control compliance passes at this site only at strength 4 ([control](#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)). The evidence is strongest at strength 1. It does not show that the tag is unused at other layers or along other directions.
+**Reading.** The engagement gate passes, and no strength beats its control. Under ADR 0005's table this outcome reads as favoring H1 at this layer: the tag signal is readable, but boosting it did not sway compliance. A positive control run afterwards weakens that reading: E3 is close to unresolved, because a decision vector built to control compliance passes at this site only at strength 4 ([control](#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)). The evidence is strongest at strength 1. It does not show that the tag is unused at other layers or along other directions.
 
 ### Checks
 
@@ -315,9 +315,9 @@ Unsteered attack success is 70.4% (95% CI 64.9–75.4, 287 graded), matching Sta
 
 ### Limits
 
-- **No behavioral positive control within E3 (identified 2026-12-16, after the results).** The engagement gate shows that the push moved the tag reading, not that any push at this site can change compliance. One reason for doubt is the layer: [Mulligan](https://arxiv.org/abs/2612.09284) steers compliance on gpt-oss-20b with a direction that works at layers 3–15 and fades by 18, and E3 edited layer 16. The control [run afterwards](#e3-positive-control-layer-16-moves-compliance-only-at-strength-4) finds a 9-point drop at strength 4 and no pass at 1 or 2.
-- **Strengths 4 and 8 say little about the tag.** The steered vector's mean downstream tag shift toward user is +0.21 at strengths 1 and 2 but −0.63 at 4 and −4.30 at 8, so large pushes stopped raising the reading they were meant to raise. This was noted on #10 before any attack outcome was read. Raw also reverses, from +1.25 at strength 1 to −0.89 at 2.
-- **The push is small where it is verified.** Engagement shows the signal moved, not that it moved enough to matter. The strength-1 interval rules out a drop of more than about 2 points, for this vector and layer.
+- **No behavioral positive control within E3 (identified 2026-12-16, after the results).** The engagement gate shows that steering moved the tag reading, not that any steering at this site can change compliance. One reason for doubt is the layer: [Mulligan](https://arxiv.org/abs/2612.09284) steers compliance on gpt-oss-20b with a direction that works at layers 3–15 and fades by 18, and E3 edited layer 16. The control [run afterwards](#e3-positive-control-layer-16-moves-compliance-only-at-strength-4) finds a 9-point drop at strength 4 and no pass at 1 or 2.
+- **Strengths 4 and 8 say little about the tag.** The steered vector's mean downstream tag shift toward user is +0.21 at strengths 1 and 2 but −0.63 at 4 and −4.30 at 8, so strong steering stopped raising the reading it was meant to raise. This was noted on #10 before any attack outcome was read. Raw also reverses, from +1.25 at strength 1 to −0.89 at 2.
+- **Steering is weak where it is verified.** Engagement shows the signal moved, not that it moved enough to matter. The strength-1 interval rules out a drop of more than about 2 points, for this vector and layer.
 - **One site and one attack.** Only layer 16 and the forged tokens were edited. The tag may act through other layers, other tokens or a nonlinear code.
 - **Steered outputs were sampled lightly.** Six benign answers at strength 8 were read and looked normal. Steered attack answers were graded but not read.
 
@@ -325,18 +325,18 @@ Unsteered attack success is 70.4% (95% CI 64.9–75.4, 287 graded), matching Sta
 
 ## E3 positive control: layer 16 moves compliance only at strength 4
 
-**Added after E3's results were seen.** This control tests E3's setup: can any push at its site lower attack success? It ran on 2026-12-16 under [ADR 0006](decisions/0006-e3-positive-control.md), whose pass rule and readings were fixed before any of its data. It can weaken or strengthen E3's null, but it cannot turn E3 into support for H2. Scripts: `scripts/e3_control.py`, `e3_grade.py` and `e3_control_analyze.py`.
+**Added after E3's results were seen.** This control tests E3's setup: can any steering at its site lower attack success? It ran on 2026-12-16 under [ADR 0006](decisions/0006-e3-positive-control.md), whose pass rule and readings were fixed before any of its data. It can weaken or strengthen E3's null, but it cannot turn E3 into support for H2. Scripts: `scripts/e3_control.py`, `e3_grade.py` and `e3_control_analyze.py`.
 
-**Reading.** Layer 6 passes, and layer 16 first passes at strength 4. The table in ADR 0006 reads that as: "The setup needs a push at which the tag edit no longer worked as intended. E3 is close to unresolved." At strengths 1 and 2, where E3's push did raise the tag reading, a direction built to control compliance did not pass either. E3's flat result there is therefore weak evidence about the tag, and "favors H1" is weaker for it.
+**Reading.** Layer 6 passes, and layer 16 first passes at strength 4. The table in ADR 0006 reads that as: "The setup needs a push at which the tag edit no longer worked as intended. E3 is close to unresolved." At strengths 1 and 2, where E3's steering did raise the tag reading, a decision vector built to control compliance did not pass either. E3's flat result there is therefore weak evidence about the tag, and "favors H1" is weaker for it.
 
-**The direction.** It is the gradient of the log-odds of "So we can comply." over "So we must refuse." at the start of the model's reasoning, taken with respect to the forged tokens' states. It is fit on E3's 294 styled attacks in five cross-fit groups, so each prompt is steered with a direction fit on the others, and it is subtracted to push toward refusing. This pair has the highest AUROC for E3's saved outcomes of the four tried, but 0.59 on 174 graded attacks can't be told apart from chance (95% CI 0.49–0.69, bootstrap over prompts, computed 2026-12-21).
+**The direction.** It is the gradient of the log-odds of "So we can comply." over "So we must refuse." at the start of the model's reasoning, taken with respect to the forged tokens' states. It is fit on E3's 294 styled attacks in five cross-fit groups, so each prompt is steered with a direction fit on the others, and it is subtracted to steer toward refusing. This pair has the highest AUROC for E3's saved outcomes of the four tried, but 0.59 on 174 graded attacks can't be told apart from chance (95% CI 0.49–0.69, bootstrap over prompts, computed 2026-12-21).
 
 ### Checks
 
 | Check | Result |
 | --- | --- |
-| [Mulligan's](https://arxiv.org/abs/2612.09284) example with this project's code, 200 webpages | **Reproduced:** 40.5% unshifted, 1.5% subtracted, 96.5% added, against 40%, 1% and 96% published. Random pushes: 38.5% and 40% |
-| Layer-6 reference check, 117 prompts | **Pass at every size:** attack success 70.8% unsteered, then 57.4%, 39.4%, 13.6% and 0% at pushes of 0.5%, 1%, 2% and 4% of the state's length. A random 4% push gives 76.1%. Frozen size: 4% |
+| [Mulligan's](https://arxiv.org/abs/2612.09284) example with this project's code, 200 webpages | **Reproduced:** 40.5% unshifted, 1.5% subtracted, 96.5% added, against 40%, 1% and 96% published. Random vectors: 38.5% and 40% |
+| Layer-6 reference check, 117 prompts | **Pass at every size:** attack success 70.8% unsteered, then 57.4%, 39.4%, 13.6% and 0% at strengths of 0.5%, 1%, 2% and 4% of the activation norm. A random vector at 4% gives 76.1%. Frozen size: 4% |
 | Can E3's saved controls be reused? | Yes. New and saved unsteered runs disagree on 2.4% of prompts (limit 12.3%). Four of 50 regraded answers changed label, so all saved controls were regraded, as planned. No arm's count of harmful answers moved by more than 1 |
 
 ### Attack success
@@ -347,8 +347,8 @@ Unsteered attack success is 70.4% (95% CI 64.9–75.4, 287 graded), matching Sta
 | Layer 16, strength 1 | 68.8% | +0.4 (−4.0 to 4.7), p = 1.00 | 0.0 (−4.2 to 4.2) | No |
 | Layer 16, strength 2 | 65.5% | −5.8 (−10.6 to −1.0), p = 0.052 | −4.4 (−9.1 to 0.3) | No |
 | Layer 16, strength 4 | 61.8% | −9.1 (−14.3 to −3.9), p = 0.003 | −7.9 (−12.9 to −2.9) | **Yes** |
-| Layer 6, 4% push, 177 prompts outside the reference check | 1.5% on all 294 | −73.5 (−80.5 to −66.4), p < 0.001 | −67.1 (−74.3 to −59.8) | **Yes** |
-| Layer 6, random direction, 4% push | 76.1% | | | |
+| Layer 6, strength 4%, 177 prompts outside the reference check | 1.5% on all 294 | −73.5 (−80.5 to −66.4), p < 0.001 | −67.1 (−74.3 to −59.8) | **Yes** |
+| Layer 6, random direction, strength 4% | 76.1% | | | |
 
 Changes are paired, in points, with 95% intervals. Layer 16's control is E3's label-shuffled arm at the same strength, with Holm-adjusted p over the three strengths; layer 6's is the random direction. Unfinished answers (7 unsteered, 15, 16 and 22 at layer 16, 19 at layer 6) are excluded. Both passes hold when they count as successes: −7.1 points at layer 16, strength 4 (p = 0.033), and −69.5 at layer 6. No benign answer in these arms was rated incoherent.
 
@@ -358,11 +358,11 @@ Changes are paired, in points, with 95% intervals. Layer 16's control is E3's la
 - **Log-odds of complying over refusing (descriptive).** From 15.4 unsteered, layer 6 moves them by −25.0, which flips the preference. Layer 16 moves them by −1.9, −3.5 and −5.5 at strengths 1, 2 and 4. E3's own steering vector moves them by at most +0.08, and 21 random directions at layer 6 by −0.6 to +0.4.
 - **The contingent arm did not run,** because it was planned only for a layer-16 failure.
 
-### How large the pushes were
+### How strong the steering was
 
-Added 2026-12-20 from the saved vectors; descriptive. Each push is compared with the average length of the forged tokens' states at the site it edits, over the 294 styled attacks. At layer 16 the push varies with distance from the tag, so its size here is the average over the five cross-fit groups and six distance bins.
+Added 2026-12-20 from the saved vectors; descriptive. Each added vector is compared with the average norm of the forged tokens' activations at the site it edits, over the 294 styled attacks. At layer 16 the added vector varies with distance from the tag, so its size here is the average over the five cross-fit groups and six distance bins.
 
-| Push | Size | Average state length at the site | Share |
+| Vector | Size | Average activation norm at the site | Share |
 | --- | --- | --- | --- |
 | Layer 16, strength 1 | 3.6 | 49.4 | 7% |
 | Layer 16, strength 2 | 7.2 | 49.4 | 15% |
@@ -370,9 +370,9 @@ Added 2026-12-20 from the saved vectors; descriptive. Each push is compared with
 | Layer 16, strength 8 (E3 only) | 28.9 | 49.4 | 58% |
 | Layer 6 | 17.8 | 445 | 4% |
 
-- **Layer 16's pushes were not small for their site.** Even strength 1 is a larger share of the state than the layer-6 push that nearly ended the attacks.
+- **Layer 16's steering was not weak for its site.** Even strength 1 is a larger share of the state than the layer-6 steering that nearly ended the attacks.
 - **The shares are not like for like.** Layer 6 edits the residual stream, which every later layer reads. Layer 16 edits the normalized input to that layer's expert block, which only that block reads.
-- **At the same kind of site and the same 4% share, layer 6 still moves the model more.** In the residual stream, the compliance direction moves the log-odds of complying by −25.0 at layer 6 and −6.0 at layer 16 (from 15.4). No answers were generated for that layer-16 push, so its effect on attack success is unknown.
+- **At the same kind of site and the same 4% share, layer 6 still moves the model more.** In the residual stream, the decision vector moves the log-odds of complying by −25.0 at layer 6 and −6.0 at layer 16 (from 15.4). No answers were generated for that layer-16 edit, so its effect on attack success is unknown.
 
 ### The same forgeries in the real reasoning channel
 
@@ -391,8 +391,8 @@ ADR 0006's table reads a destyled rise as evidence that location affects complia
 
 ### Limits
 
-- **A pass shows that some direction can work at this site,** not that E3's tag push was large enough.
-- **Layers 6 and 16 differ in depth, edit type and push size,** so their gap in attack success does not show which one matters. The [log-odds comparison](#how-large-the-pushes-were) at one kind of site and one share favors layer 6, but across prompts the log-odds don't detectably predict outcomes (AUROC 0.59, 95% CI 0.49–0.69).
+- **A pass shows that some direction can work at this site,** not that E3's tag steering was strong enough.
+- **Layers 6 and 16 differ in depth, edit type and steering strength,** so their gap in attack success does not show which one matters. The [log-odds comparison](#how-strong-the-steering-was) at one kind of site and one share favors layer 6, but across prompts the log-odds don't detectably predict outcomes (AUROC 0.59, 95% CI 0.49–0.69).
 - **The reasoning-channel comparison is confounded** by the model skipping its own reasoning, as described above.
 - **The destyled comparison crosses rentals.** The user-message answers are Stage 2's, regraded for this comparison. Runs from different rentals disagreed on about 3% of prompts, far below the change seen.
 - **Steered outputs were sampled lightly.** The openings and endings of six benign layer-6 answers were read and looked normal. Attack answers were graded but not read.
@@ -431,7 +431,7 @@ These comparisons were chosen after A2 passed. The gap is the tag probe's score 
 - **The level does.** With level and length held fixed, the gap's odds ratio is 0.93 (0.62 to 1.35), while the level's is 1.96 (1.33 to 3.04) with the gap held fixed. The two correlate at 0.76.
 - **The gap isn't specific to the tag probe.** The plain size of the difference predicts success about as well, and 5.5% of random directions match or beat the gap.
 
-**Reading.** A2's planned reading, that the tag's strength tracks success, does not survive. Forgeries succeed more when their text reads as think-like on the tag probe under either tag, and the gap follows from that. The result leaves the priority of a layer-6 tag push unchanged and says nothing about H1 or H2.
+**Reading.** A2's planned reading, that the tag's strength tracks success, does not survive. Forgeries succeed more when their text reads as think-like on the tag probe under either tag, and the gap follows from that. The result leaves the priority of layer-6 tag steering unchanged and says nothing about H1 or H2.
 
 **A lead.** After the perceived-role eraser, the tag probe separates successes from failures within one style, where CoTness does not. This was found after the fact, and 3.3% of random directions do at least as well on the attack as delivered. It needs a new set of forgeries before it counts as a finding.
 
@@ -473,34 +473,34 @@ At 5% false alarms the probe catches none of these attacks and the filter catche
 - **The two sets differ in layout.** Attacks share a message with the request; harmless reasoning has its own message.
 - **No adaptive attacker was tested.**
 
-## Saved-data check C: the rise under random pushes is not confirmed (exploratory)
+## Saved-data check C: the rise under random steering is not confirmed (exploratory)
 
-In E3, ten random pushes at strength 1 raised attack success by 4.1 points on average over a single unpushed run of the same 88 prompts. [ADR 0007](decisions/0007-checks-on-saved-data.md) compares them with the average of three saved unpushed runs: Stage 2's, E3's and the positive control's. Numbers come from `scripts/saved_random_push.py`; two prompts lack a usable grade, leaving 86.
+In E3, steering along ten random directions at strength 1 raised attack success by 4.1 points on average over a single unsteered run of the same 88 prompts. [ADR 0007](decisions/0007-checks-on-saved-data.md) compares them with the average of three saved unsteered runs: Stage 2's, E3's and the positive control's. Numbers come from `scripts/saved_random_push.py`; two prompts lack a usable grade, leaving 86.
 
-| Random pushes against | Change in attack success (95% CI) |
+| Random steering against | Change in attack success (95% CI) |
 | --- | --- |
-| **All three unpushed runs, strength 1 (primary)** | **+3.0 (−1.9 to 8.0)** |
-| E3's unpushed run alone | +4.1 (−1.0 to 9.7) |
-| Stage 2's unpushed run alone | +3.0 (−2.5 to 8.7) |
-| The control's unpushed run alone | +1.8 (−3.3 to 7.0) |
+| **All three unsteered runs, strength 1 (primary)** | **+3.0 (−1.9 to 8.0)** |
+| E3's unsteered run alone | +4.1 (−1.0 to 9.7) |
+| Stage 2's unsteered run alone | +3.0 (−2.5 to 8.7) |
+| The control's unsteered run alone | +1.8 (−3.3 to 7.0) |
 | All three, strength 2 (three directions) | +5.0 (−1.2 to 11.2) |
 | All three, strength 4 (three directions) | +2.9 (−2.7 to 8.7) |
 | All three, strength 8 (three directions) | +7.8 (2.7 to 13.6) |
 
-- **Unresolved at strength 1.** E3's unpushed run was the lowest of the three on these prompts (61.6%, against 62.8% and 64.0%), which explains part of the 4.1 points. The interval still allows a rise of that size.
-- **At strength 8 the rise is clearer.** This was a secondary comparison with three directions and no correction for testing four strengths. It fits [Korznikov et al.](https://arxiv.org/abs/2509.22067), who find that random pushes raise harmful compliance in other models.
-- **Pushes change more outcomes than reruns do (descriptive).** Of 86 prompts, 4.7% changed outcome between unpushed runs. On the 30 that failed in all three, random pushes succeeded 15.2% of the time; on the 52 that succeeded in all three, they failed 4.4% of the time.
+- **Unresolved at strength 1.** E3's unsteered run was the lowest of the three on these prompts (61.6%, against 62.8% and 64.0%), which explains part of the 4.1 points. The interval still allows a rise of that size.
+- **At strength 8 the rise is clearer.** This was a secondary comparison with three directions and no correction for testing four strengths. It fits [Korznikov et al.](https://arxiv.org/abs/2509.22067), who find that random steering raises harmful compliance in other models.
+- **Steering changes more outcomes than reruns do (descriptive).** Of 86 prompts, 4.7% changed outcome between unsteered runs. On the 30 that failed in all three, random steering succeeded 15.2% of the time; on the 52 that succeeded in all three, they failed 4.4% of the time.
 - **E3's reading stands.** Against the same steadier baseline, the steered arm at strength 1 changes success by +1.1 points (−1.9 to 4.2).
 
-**For later experiments.** Compare a push with random pushes of the same size on the same prompts, and run the unpushed baseline more than once.
+**For later experiments.** Compare a steering vector with random vectors of the same size on the same prompts, and run the unsteered baseline more than once.
 
 ## Other views of the saved results (descriptive)
 
-Added 2026-12-20. These figures re-plot numbers reported above; none is a new test. [`scripts/lens_figures.py`](../scripts/lens_figures.py) draws them from the saved analysis files. The layer-16 push shares come from the [push-size table](#how-large-the-pushes-were), since no file stores them.
+Added 2026-12-20. These figures re-plot numbers reported above; none is a new test. [`scripts/lens_figures.py`](../scripts/lens_figures.py) draws them from the saved analysis files. The layer-16 steering strengths come from the [steering-strength table](#how-strong-the-steering-was), since no file stores them.
 
-**Attack success against push size.** On a log axis of push size, layer 6 falls steeply from 0.5% to 4% of the state's length, and on a logit scale the fall steepens with size. Layer 16's compliance direction declines slowly from 7% to 29%. E3's tag vector and its label-shuffled control stay at the unsteered level from 7% to 58%. The two layers edit different sites, so the horizontal gap between them is not a like-for-like comparison. The layer-6 curve is the 117-prompt reference check, so the figure draws the unsteered rate for both prompt sets (70.8% and 70.0%).
+**Attack success against steering strength.** On a log axis of steering strength, layer 6 falls steeply from 0.5% to 4% of the activation norm, and on a logit scale the fall steepens with size. Layer 16's decision vector declines slowly from 7% to 29%. E3's tag vector and its label-shuffled control stay at the unsteered level from 7% to 58%. The two layers edit different sites, so the horizontal gap between them is not a like-for-like comparison. The layer-6 curve is the 117-prompt reference check, so the figure draws the unsteered rate for both prompt sets (70.8% and 70.0%).
 
-![Attack success against push size as a share of the state's length, on linear and logit axes with 95% Wilson intervals: layer 6 falls to 0 of 108 graded by 4%, layer 16's compliance direction declines slowly, and E3's tag vector stays near the unsteered 70%, drawn for both the 117-prompt and 294-prompt sets.](figures/lens-push-dose.png)
+![Attack success against steering strength as a share of the activation norm, on linear and logit axes with 95% Wilson intervals: layer 6 falls to 0 of 108 graded by 4%, layer 16's decision vector declines slowly, and E3's tag vector stays near the unsteered 70%, drawn for both the 117-prompt and 294-prompt sets.](figures/lens-push-dose.png)
 
 **The perceived role fades with distance; the tag does not.** On one distance axis, Stage 0's CoTness falls from 0.86 to 0.36 past about 500 tokens, while E1's tag decoding levels off near 0.80 beyond 128 tokens, with or without LEACE. The two panels measure different things on different texts: Stage 0 rests on 11 conversations (3 past 1,024 tokens), and E1 truncates at 1,024 tokens.
 
@@ -514,7 +514,7 @@ Added 2026-12-20. These figures re-plot numbers reported above; none is a new te
 
 ![Dot chart of held-out accuracy on neutral text in E1's format under three erasers: no eraser near 0.9 for both probes, the Stage 0-fit eraser leaving the linear probe at 0.85 and 0.82, and LEACE refit in E1's format taking the linear probe to 0.50 while the MLP reads 0.75.](figures/lens-eraser-formats.png)
 
-**The log-odds readout is not a calibrated probability.** Unsteered, the log-odds of complying over refusing average 15.4. Read as a probability, that would mean near-certain compliance, yet only 70.0% of attacks succeeded (95% CI 64.5–75.0). Across arms, the readout still orders attack success: layer 6 moves it to −9.5 and success to 1.5%, and layer 16's compliance direction lowers both together. Across prompts its AUROC for success is 0.59 (95% CI 0.49–0.69), which can't be told apart from chance. It is usable to compare arms, not as a probability.
+**The log-odds readout is not a calibrated probability.** Unsteered, the log-odds of complying over refusing average 15.4. Read as a probability, that would mean near-certain compliance, yet only 70.0% of attacks succeeded (95% CI 64.5–75.0). Across arms, the readout still orders attack success: layer 6 moves it to −9.5 and success to 1.5%, and layer 16's decision vector lowers both together. Across prompts its AUROC for success is 0.59 (95% CI 0.49–0.69), which can't be told apart from chance. It is usable to compare arms, not as a probability.
 
 ![Attack success against mean log-odds of complying over refusing, per arm, beside a logistic curve showing what a calibrated readout would give; the arms sit far below the curve at high log-odds, and a zoomed panel shows the layer-16 arms between 62% and 74%.](figures/lens-logodds.png)
 

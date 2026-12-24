@@ -80,9 +80,9 @@ Several citing papers bear on later stages rather than E1. [CounterSteer](https:
 
 - [Mogford](https://www.lesswrong.com/posts/rJcX5Qc3toMmMqtvk/role-confusion-sounding-like-the-cause-is-indistinguishable) (LessWrong, 2026-06-29) steers along the paper's CoTness direction on 16 prompts and finds attack success flat. A direction built to change compliance barely moves it either, so Mogford calls the steering result inconclusive. E3 had the same gap until a positive control was added after its results.
 - [Zhang, Lee and Park](https://www.lesswrong.com/posts/uz9pFutDAT7trygM9/steering-role-confusion) (LessWrong, 2026-08-20) steer a command in tool output along the difference between fake "user" and "tool" declarations at layer 11. Attack success rises from near 0% to nearly 80%. Their direction comes from imitation tags written as text, not from the real role tag, and nothing is erased from it.
-- [Mulligan](https://arxiv.org/abs/2612.09284) (arXiv, 2026-12-06) builds a direction from the gradient of complying versus refusing words in the chain of thought. A push of 0.5% of the state's length at layer 6 moves attack success from 40% to 96% or 1%. The effect holds at layers 3–15 and fades by 18, which raises the question of whether E3's layer 16 is too late. Mulligan also steers along the difference between the same text placed as the model's own reasoning and in a tool reply, and compliance barely changes (38% and 41%, from 40%). That is the closest published result to E3's null, for a think-versus-tool contrast at another layer.
+- [Mulligan](https://arxiv.org/abs/2612.09284) (arXiv, 2026-12-06) builds a direction from the gradient of complying versus refusing words in the chain of thought. Steering at 0.5% of the activation norm at layer 6 moves attack success from 40% to 96% or 1%. The effect holds at layers 3–15 and fades by 18, which raises the question of whether E3's layer 16 is too late. Mulligan also steers along the difference between the same text placed as the model's own reasoning and in a tool reply, and compliance barely changes (38% and 41%, from 40%). That is the closest published result to E3's null, for a think-versus-tool contrast at another layer.
 
-A positive control for E3 based on Mulligan's direction is specified in [ADR 0006](decisions/0006-e3-positive-control.md). It ran on 2026-12-16 ([results](results.md#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)). [RARE](https://arxiv.org/abs/2608.21236) already shows that pushes at E3's kind of site can change compliance on gpt-oss-20b (6.5% to 35.5% of harmful requests answered), but by editing 20 of 24 layers at once, not one.
+A positive control for E3 based on Mulligan's direction is specified in [ADR 0006](decisions/0006-e3-positive-control.md). It ran on 2026-12-16 ([results](results.md#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)). [RARE](https://arxiv.org/abs/2608.21236) already shows that steering at E3's kind of site can change compliance on gpt-oss-20b (6.5% to 35.5% of harmful requests answered), but by editing 20 of 24 layers at once, not one.
 
 **Found by the first full related-work check (2026-12-16).** None of these erases the perceived-role directions and then decodes or steers what remains of the tag. Those marked † are self-published or class-project repositories and preprints with no peer review, and their figures are as reported.
 
@@ -112,7 +112,7 @@ Together with Mogford, three attempts to steer forged reasoning along CoTness on
 *Other models and methods:*
 
 - [Vörös, NXDirection](https://arxiv.org/abs/2612.11013) removes an instruction-versus-data direction from external tokens on nine Llama, Qwen and Gemma models. Average attack success falls from 41.2% to 0.05% on BIPIA and from 28.4% to 3.7% on AgentDojo. The direction comes from different texts, so it mixes content with role.
-- [Role-Probe Steering](https://github.com/g1moon/role-probe-steering)† (KSC 2026) pushes system, user and tool text along probe axes trained on neutral text that differs only in its tag. Scores on instruction conflicts rise by 14 to 48 points across nine Qwen and Llama configurations. It is a case where directions learned only from tags do change behavior, though they are perceived-role directions, not what remains after erasing them.
+- [Role-Probe Steering](https://github.com/g1moon/role-probe-steering)† (KSC 2026) steers system, user and tool text along probe axes trained on neutral text that differs only in its tag. Scores on instruction conflicts rise by 14 to 48 points across nine Qwen and Llama configurations. It is a case where directions learned only from tags do change behavior, though they are perceived-role directions, not what remains after erasing them.
 - [Patil](https://github.com/ashp15205/cot-forgery-defense)† adds a user-minus-assistant vector to forged reasoning at layer 16 of Qwen3.5-4B, the intervention closest to E3's. Success goes from 7 of 30 to 5 of 30, against 10 of 30 for a random vector, which is too few to tell.
 - [Yamaguchi, Etheridge and Arditi](https://arxiv.org/abs/2507.03167) show that the chain of thought causally affects whether reasoning models refuse. [Yang et al.](https://arxiv.org/abs/2605.26772) find that steering flips refusal in 39% of cases when the chain of thought is kept fixed and in 94% when it is regenerated under steering, on a distilled Llama model. Both bear on the positive control in [#12](https://github.com/SriMed/role-tag-probing/issues/12). E3 edits only the prompt and lets the model write its reasoning unsteered.
 
@@ -192,14 +192,14 @@ These are the main ways the design could mislead, and how each is handled.
 | Result | Supports |
 | --- | --- |
 | Residual probe at the control line, target check passed | H0 for linear decodability only. Points toward an architectural fix. |
-| Residual probe above control, steering flat | H1: a tag signal exists, but pushing along it doesn't change the decision. Weak evidence, since the push may simply have missed. |
+| Residual probe above control, steering flat | H1: a tag signal exists, but steering along it doesn't change the decision. Weak evidence, since the steering may simply have missed. |
 | Residual probe above control, steering lowers attacks with capability intact | H2 in a weaker form: boosting the tag makes the model resist attacks. It doesn't show the model relies on the tag when left alone. |
 | Attacks fall only as capability falls | Generic damage, not a defense. |
 | Target check fails | Unresolved. Not evidence for any hypothesis. |
 
 **A weaker finding if `c` is out of reach.** I can still measure how far the tag nudges the shared channel under conflict: how much the perceived-role probe's output shifts between the user-tagged and think-tagged copies of a pair. That shows the tag is outweighed rather than fully lost, and by how much. It can't separate H0 from H1 and H2, since H0 already allows this nudge.
 
-**Three different claims.** E1 can show the tag is decodable. E3 can show that pushing along it changes behavior. Neither shows the model relies on the tag in normal use, because a strong push can change behavior along a direction the model usually ignores. So an E3 success reads as "boosting the tag lowers attacks", and ordinary reliance stays a follow-up; erasing or patching the tag signal and checking whether tag-following drops would test it, as the probing guide does for valence. Strength matters too. A drop near strength 1 means the tag at its normal size can sway the decision. A drop only far beyond it shows that a large push can override style, which is weaker.
+**Three different claims.** E1 can show the tag is decodable. E3 can show that steering along it changes behavior. Neither shows the model relies on the tag in normal use, because strong steering can change behavior along a direction the model usually ignores. So an E3 success reads as "boosting the tag lowers attacks", and ordinary reliance stays a follow-up; erasing or patching the tag signal and checking whether tag-following drops would test it, as the probing guide does for valence. Strength matters too. A drop near strength 1 means the tag at its normal size can sway the decision. A drop only far beyond it shows that strong steering can override style, which is weaker.
 
 ## Run instructions
 
@@ -281,7 +281,7 @@ As of 2026-12-20:
 | E2 (optional) | Not run as specified | A check on saved data covers its main question: within one style, CoTness does not predict success ([results](results.md#saved-data-check-a-the-tag-gap-predicts-success-but-not-because-of-the-tag-exploratory)) |
 | User-vs-tool replication, wider generality pass | Not run | Listed in [future work](future-work.md) |
 
-**Next step.** GPU runs are paused. If they resume, a control on the reasoning channel comes first, then a tag push at an early layer ([future work](future-work.md), [draft design](decisions/0008-layer-6-tag-push.md)).
+**Next step.** GPU runs are paused. If they resume, a control on the reasoning channel comes first, then tag steering at an early layer ([future work](future-work.md), [draft design](decisions/0008-layer-6-tag-push.md)).
 
 ## 30-hour plan
 

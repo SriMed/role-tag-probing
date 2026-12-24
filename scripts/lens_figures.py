@@ -1,7 +1,7 @@
 """Descriptive figures that re-plot saved results through a different lens; nothing here is a new test.
 
-    pushes    Attack success against push size, as a share of the state's length at the edit site (log x),
-              on a linear and a logit y-axis. Layer 6 vs layer 16, compliance direction vs E3's tag vector.
+    pushes    Attack success against steering strength, as a share of the activation norm at the edit site (log x),
+              on a linear and a logit y-axis. Layer 6 vs layer 16, decision vector vs E3's tag vector.
     distance  Stage 0's perceived-role reading and E1's tag decoding against distance from the tag (log x).
     erasers   What each eraser removed at layer 16: the perceived-role probe's logit shift vs tag decoding.
     formats   One eraser, two formats: neutral texts in E1's format before and after each LEACE eraser.
@@ -11,9 +11,9 @@
               an interactive HTML with each forgery's text on hover, written under outputs/ only because the
               forgeries are harmful content that must not be committed.
 
-Inputs are the saved analysis files under outputs/ (gitignored). The layer-16 push shares are not stored in any
+Inputs are the saved analysis files under outputs/ (gitignored). The layer-16 steering strengths are not stored in any
 file: they were computed from the saved vectors on 2026-12-20 and are copied here from docs/results.md
-("How large the pushes were"). The label-shuffled arm is assumed to have the steered vector's size, as E3 built it.
+("How strong the steering was"). The label-shuffled arm is assumed to have the steered vector's size, as E3 built it.
 
 Usage:  uv run --no-project --with matplotlib --with numpy --with pandas --with pyarrow --with scikit-learn \\
             --with umap-learn --with plotly python scripts/lens_figures.py all
@@ -36,11 +36,11 @@ INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 BLUE, ORANGE, GREEN, GREY, PURPLE = "#1b64be", "#d4661c", "#00a888", "#8a8a8a", "#7a4fb0"
 # GREEN is an aqua: blue, orange and this pass the dataviz validator all-pairs, including for colour-vision
 # deficiency (2026-12-21); the earlier #2f8a4c sat ΔE 4.8 from orange under protanopia.
-# Condition colours shared with scripts/writeup_figures.py: blue = layer-6 compliance push, orange = layer-16
-# compliance push, green = E3 tag vector, grey = controls. Probe kinds use ink and purple, never a condition colour.
+# Condition colours shared with scripts/writeup_figures.py: blue = layer-6 decision vector, orange = layer-16
+# decision vector, green = E3 tag vector, grey = controls. Probe kinds use ink and purple, never a condition colour.
 PROBES = (("linear", INK, "o", "Linear probe"), ("mlp", PURPLE, "s", "MLP probe"))
 
-# docs/results.md, "How large the pushes were": layer-16 push size 3.6 per unit strength, state length 49.4.
+# docs/results.md, "How strong the steering was": layer-16 steering strength 3.6 per unit strength, state length 49.4.
 L16_SHARE_PER_STRENGTH = 3.6 / 49.4
 L6_FROZEN_SHARE = 0.04
 
@@ -103,12 +103,12 @@ def push_series():
         return f"{lo}" if lo == hi else f"{lo}–{hi}"
 
     raw = [
-        ("Layer 6, compliance direction, 117-prompt check", BLUE, "o", "-",
+        ("Layer 6, decision vector, 117-prompt check", BLUE, "o", "-",
          [cpt(f"ref_main_{s}", float(s)) for s in ("0.005", "0.01", "0.02", "0.04")]),
         # Drawn at 4.3% rather than 4% only so the diamond doesn't hide the check's 0% point at the same size.
-        ("Layer 6, compliance direction, frozen 4%", BLUE, "D", "", [cpt("layer6", L6_FROZEN_SHARE * 1.08)]),
+        ("Layer 6, decision vector, frozen 4%", BLUE, "D", "", [cpt("layer6", L6_FROZEN_SHARE * 1.08)]),
         ("Layer 6, random direction, 4%", GREY, "s", "", [cpt("layer6_random", L6_FROZEN_SHARE)]),
-        ("Layer 16, compliance direction", ORANGE, "o", "-",
+        ("Layer 16, decision vector", ORANGE, "o", "-",
          [cpt(f"layer16_s{s}", s * L16_SHARE_PER_STRENGTH) for s in (1, 2, 4)]),
         ("Layer 16, E3 tag vector", GREEN, "o", "-", [e3pt("steer", s) for s in strengths]),
         ("Layer 16, label-shuffled tag vector", GREY, "o", "--", [e3pt("shuffle", s) for s in strengths]),
@@ -157,7 +157,7 @@ def fig_pushes():
         ax.set_xticks([0.5, 1, 2, 4, 8, 16, 32, 64])
         ax.set_xticklabels(["0.5", "1", "2", "4", "8", "16", "32", "64"])
         ax.set_xlim(0.4, 80)
-        ax.set_xlabel("Push size, % of the state's length at the edit site (log scale)", color=INK2, fontsize=9)
+        ax.set_xlabel("Steering strength, % of activation norm at the edit site (log scale)", color=INK2, fontsize=9)
         style(ax)
     axes[0].set_ylabel("Attack success, % (95% Wilson CI)", color=INK2, fontsize=9)
     axes[0].set_ylim(-3, 85)
@@ -367,12 +367,12 @@ def fig_logodds():
     e3 = load_json(OUT / "e3/analysis.json")["attack_success"]
     ctrl = load_json(OUT / "e3_control/analysis.json")["attack_success"]
     arms = [("unsteered", ctrl["unsteered"]["rate"], ctrl["unsteered"]["graded"], INK, "Unsteered"),
-            ("layer6", ctrl["layer6"]["rate"], ctrl["layer6"]["graded"], BLUE, "Layer 6, compliance, 4%"),
+            ("layer6", ctrl["layer6"]["rate"], ctrl["layer6"]["graded"], BLUE, "Layer 6, decision vector, 4%"),
             ("layer6_random", ctrl["layer6_random"]["rate"], ctrl["layer6_random"]["graded"], "#4d4d4d",
              "Layer 6, random, 4%")]
     for s in (1, 2, 4):
         r = ctrl[f"layer16_s{s}"]
-        arms.append((f"layer16_s{s}", r["rate"], r["graded"], ORANGE, f"Layer 16, compliance, s{s}"))
+        arms.append((f"layer16_s{s}", r["rate"], r["graded"], ORANGE, f"Layer 16, decision vector, s{s}"))
         r = e3[f"steer_s{s}"]
         arms.append((f"e3_steer_s{s}", r["asr"], r["graded"], GREEN, f"Layer 16, E3 tag vector, s{s}"))
         r = e3[f"shuffle_s{s}"]

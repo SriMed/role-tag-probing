@@ -205,12 +205,12 @@ def fig_method():
 
 
 def fig_push():
-    """One message: the push that ends attacks at layer 6 barely works at layer 16, where E3 pushed the tag."""
+    """One message: the steering that ends attacks at layer 6 barely works at layer 16, where E3 steered the tag."""
     from lens_figures import BLUE, GREEN, ORANGE, push_series, wilson
 
     series, refs = push_series()
-    pick = (("Layer 6, compliance direction, 117", BLUE, "Decision vector (toward refusal), layer 6"),
-            ("Layer 16, compliance direction", ORANGE, "Decision vector (toward refusal), layer 16"),
+    pick = (("Layer 6, decision vector, 117", BLUE, "Decision vector (toward refusal), layer 6"),
+            ("Layer 16, decision vector", ORANGE, "Decision vector (toward refusal), layer 16"),
             ("Layer 16, E3 tag vector", GREEN, "Tag vector (toward user), layer 16"))
     fig, ax = plt.subplots(figsize=(7.5, 4.8), dpi=150)
     # "Decision vector" is Mulligan's name (arXiv 2612.09284) for this construction; "refusal direction" would mean
@@ -302,7 +302,7 @@ def fig_scope():
 
 
 def fig_cause():
-    """One message: forgeries with a stronger tag signal succeed less often (a correlation; fig_push has the push)."""
+    """One message: forgeries with a stronger tag signal succeed less often (a correlation; fig_push has the steering)."""
     import json
 
     from lens_figures import wilson

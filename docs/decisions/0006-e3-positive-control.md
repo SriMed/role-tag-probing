@@ -8,7 +8,7 @@
 - **Fifth amendment,** same day, with the researcher's approval and still before any vector or data: the backup direction is built from the model's own reasoning instead of the second sentence pair (decision 1). [Why](#why-the-backup-uses-the-models-own-reasoning).
 - **Outcome (2026-12-16):** layer 6 passes and layer 16 first passes at strength 4, so E3 is close to unresolved. Destyled forgeries succeed 50.6 points more often in the real reasoning channel, but the model also writes no reasoning of its own there, which this plan did not anticipate ([results](../results.md#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)).
 - **Timing:** designed after E3's results were seen. It tests E3's setup. It cannot turn E3 into support for H2, and its results must be labeled as added afterwards.
-- **Terms:** this record's "decision direction" is what the [FAQ](../faq.md#vocabulary) and ADR 0008 call the compliance direction.
+- **Terms:** this record's "decision direction" is what the [FAQ](../faq.md#vocabulary) and ADR 0008 call the decision vector (until 2026-12-23, the compliance direction).
 - **Issue:** [#12](https://github.com/SriMed/role-tag-probing/issues/12)
 - **Config:** [`configs/e3_control.yaml`](../../configs/e3_control.yaml) holds the values below. Anything it doesn't set comes from [ADR 0005](0005-e3-specification.md).
 

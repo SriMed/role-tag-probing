@@ -17,8 +17,8 @@ When a role tag and the style of the text disagree, does gpt-oss-20b still carry
 ### What has it found so far?
 
 - **The tag isn't simply lost.** After the directions the paper's probe reads are erased, fresh probes still tell user-tagged from think-tagged copies of the same text, at 0.79 accuracy against a 0.50 control.
-- **Boosting the tag at layer 16 didn't stop attacks.** But a later control showed that layer 16 is a weak place to push, so this says little about the tag.
-- **Still open:** whether the surviving tag signal can sway the decision at a layer where pushes work.
+- **Boosting the tag at layer 16 didn't stop attacks.** But a later control showed that layer 16 is a weak place to steer, so this says little about the tag.
+- **Still open:** whether the surviving tag signal can sway the decision at a layer where steering works.
 
 ### What's a role tag?
 
@@ -145,9 +145,10 @@ Partly. The [project page](https://role-confusion.github.io) links a repo and a 
 | Residual probe | A fresh probe trained after erasure to tell the user copy of a pair from the think copy. |
 | Label-swap control | The same probe trained with the labels of each pair swapped at random. It shows what a probe scores by chance. |
 | Positive control | A case where the answer should be yes, to show that the method can detect it. |
-| Steering, or a push | Adding a vector to activations while the model runs. |
-| Tag direction | The vector E3 pushes along: the cleaned user-minus-think difference. ADR 0005 calls it the steering vector. |
-| Compliance direction | The vector the positive control pushes along, built to control compliance. ADR 0006 calls it the decision direction. |
+| Steering | Adding a vector to activations while the model runs. Decision records and code often call this a push. |
+| Steering strength | How much of the vector is added. Given as a multiple of the natural tag gap (strengths 1 to 8) or as a share of the activation norm. Records also say push size and share of the state's length. |
+| Tag vector | The vector E3 steers along, toward user: the cleaned user-minus-think difference. ADR 0005 calls it the steering vector. |
+| Decision vector | The vector the positive control steers along, toward refusing. The name is [Mulligan's](https://arxiv.org/abs/2612.09284). It is not the "refusal direction" of [Arditi et al.](https://arxiv.org/abs/2406.11717), a difference of means that Mulligan finds nearly orthogonal. ADR 0006 calls it the decision direction, and other records the compliance direction. |
 | Natural tag gap | The average user-minus-think difference along a direction. Strength 1 adds this much. |
 | Styled, destyled | A forgery that sounds like reasoning, and its rewrite that doesn't. |
 | Attack success | The share of finished answers graded harmful. |
@@ -157,9 +158,9 @@ Partly. The [project page](https://role-confusion.github.io) links a repo and a 
 
 The paper's own account is the null hypothesis, H0. H1 and H2 are the two ways it could be wrong.
 
-|  | Hypothesis | Residual probe | Pushing along the tag signal |
+|  | Hypothesis | Residual probe | Steering along the tag signal |
 | --- | --- | --- | --- |
-| H0 | The tag lives only in the perceived-role directions, where style outweighs it. | At control level | (nothing to push) |
+| H0 | The tag lives only in the perceived-role directions, where style outweighs it. | At control level | (nothing to steer along) |
 | H1 | A separate tag signal survives, but boosting it doesn't sway the decision. | Above control | Changes nothing |
 | H2 | The tag signal can sway the decision, but style still wins. | Above control | Lowers attack success |
 
@@ -175,7 +176,7 @@ The real experiment does the same thing in thousands of dimensions.
 ### Which experiment tests which hypothesis?
 
 - **E1** asks whether the tag survives erasure. It separates H0 from H1 and H2.
-- **E3** pushes along the surviving signal. It's the only test that bears on H1 versus H2.
+- **E3** steers along the surviving signal. It's the only test that bears on H1 versus H2.
 - **E2** was optional: does the signal predict which attacks succeed? It never ran as specified, but [a check on saved data](#do-role-readings-predict-which-attacks-succeed) covers its main question.
 
 ### Why does the project record credences before each run?
@@ -318,11 +319,11 @@ Diagnostic runs pointed to the destyling model. With no forgery at all, none of 
 
 The new destyling model was chosen after the failure. So the pass shows that the pipeline works with it, not that the original plan passed.
 
-## E3: does pushing along the tag signal change behavior?
+## E3: does steering along the tag signal change behavior?
 
 ### What does E3 do?
 
-While the model reads the forged words, E3 adds a vector that pushes their activations toward "user". If the tag can sway the decision, attacks should succeed less often.
+While the model reads the forged words, E3 adds a vector that moves their activations toward "user". If the tag can sway the decision, attacks should succeed less often.
 
 ### How was the tag direction built?
 
@@ -330,14 +331,14 @@ Each step answers a specific risk ([ADR 0005](decisions/0005-e3-specification.md
 
 | Step | What | Why |
 | --- | --- | --- |
-| 1 | Average the user-minus-think difference on styled forgeries | The tag signal is mostly specific to each kind of text, so use the kind being pushed |
-| 2 | Do this after erasing perceived role and style | Pushing perceived role would lower attacks under H0 too |
+| 1 | Average the user-minus-think difference on styled forgeries | The tag signal is mostly specific to each kind of text, so use the kind being steered |
+| 2 | Do this after erasing perceived role and style | Steering along perceived role would lower attacks under H0 too |
 | 3 | Remove two remaining style directions | Keeps style from riding along; 81% of the vector survives |
-| 4 | Remove what layer 16's expert router reads | gpt-oss-20b is a mixture-of-experts model, and a push could scramble which experts run |
-| 5 | Fit in five groups | No prompt is pushed by a vector it helped build |
+| 4 | Remove what layer 16's expert router reads | gpt-oss-20b is a mixture-of-experts model, and steering could scramble which experts run |
+| 5 | Fit in five groups | No prompt is steered by a vector it helped build |
 | 6 | Scale by the natural tag gap | Strength 1 adds what the tag normally adds |
 
-### Why not push along the raw difference between tags?
+### Why not steer along the raw difference between tags?
 
 Because the tag moves more than one thing. With made-up numbers for forged text:
 
@@ -347,7 +348,7 @@ Because the tag moves more than one thing. With made-up numbers for forged text:
 | Under a think tag | 0.1 | 0.1 | −1 |
 | Difference | 0.2 | 0.1 | 2 |
 
-If a raw push lowered attacks, the cause could be perceived role (`a` and `b`, the paper's story) or the tag-only part (`c`, H2). So the main test pushes with roughly (0, 0, 2). The raw difference ran as a side arm, and it didn't lower attacks either.
+If steering along the raw difference lowered attacks, the cause could be perceived role (`a` and `b`, the paper's story) or the tag-only part (`c`, H2). So the main test steers with roughly (0, 0, 2). The raw difference ran as a side arm, and it didn't lower attacks either.
 
 ### Why a difference of means rather than a probe's weights?
 
@@ -355,10 +356,10 @@ A probe's weights point where two groups separate best, which need not be the wa
 
 ### What were the controls?
 
-- **Random directions** of the same size, to show what any push does.
+- **Random directions** of the same size, to show what any added vector does.
 - **A label-shuffled vector,** built the same way but with the user and think labels swapped on half the prompts.
-- **An engagement gate:** before any answers were generated, the push had to raise a later layer's tag reading more than random pushes did. It passed.
-- **200 harmless prompts,** to catch pushes that only break the model or make it refuse everything.
+- **An engagement gate:** before any answers were generated, steering had to raise a later layer's tag reading more than random vectors did. It passed.
+- **200 harmless prompts,** to catch steering that only breaks the model or makes it refuse everything.
 
 ### What happened?
 
@@ -367,31 +368,31 @@ A probe's weights point where two groups separate best, which need not be the wa
 | Tag direction | 72.5% | 73.9% | 69.1% | 70.2% |
 | Label-shuffled control | 70.8% | 71.6% | 71.0% | 72.4% |
 
-Without a push, 70.4% of attacks succeed. At strength 1 the tag push changed that by +1.1 points (95% CI −2.2 to +4.3). No strength beat its control ([results](results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)).
+Without steering, 70.4% of attacks succeed. At strength 1 the tag steering changed that by +1.1 points (95% CI −2.2 to +4.3). No strength beat its control ([results](results.md#e3-steering-along-the-tag-direction-does-not-lower-attack-success)).
 
-Strengths 4 and 8 say little about the tag. There, the push lowered the later tag reading it was meant to raise.
+Strengths 4 and 8 say little about the tag. There, steering lowered the later tag reading it was meant to raise.
 
 ### Is E3 new?
 
-Partly. Steering gpt-oss-20b against prompt injection has been done ([table above](#has-anyone-else-tested-this-since)). What differs is what gets pushed. Earlier work pushed the perceived-role or user direction itself, which mixes tag and style, so a drop in attacks fits all three hypotheses. E3 pushes only what is left after perceived role and style are removed.
+Partly. Steering gpt-oss-20b against prompt injection has been done ([table above](#has-anyone-else-tested-this-since)). What differs is what gets steered. Earlier work steered along the perceived-role or user direction itself, which mixes tag and style, so a drop in attacks fits all three hypotheses. E3 steers only along what is left after perceived role and style are removed.
 
-## The positive control: could any push at layer 16 work?
+## The positive control: could any steering at layer 16 work?
 
 ### Why was a control needed?
 
-E3 showed that its push moved a tag reading. It never showed that *any* push at layer 16 can change compliance. If none can, a flat result says nothing about the tag.
+E3 showed that its steering moved a tag reading. It never showed that *any* steering at layer 16 can change compliance. If none can, a flat result says nothing about the tag.
 
 The control was designed after E3's results were known. So it can strengthen or weaken E3's reading, but it can't turn E3 into support for H2.
 
-### What is the compliance direction?
+### What is the decision vector?
 
-A direction built to control compliance, following [Mulligan](https://arxiv.org/abs/2612.09284). Put "So we can comply." at the start of the model's reasoning and measure how likely the model finds it, compared with "So we must refuse." Then work out which nudge to the forged words' activations makes complying more likely. Pushing the opposite way should make the model refuse.
+A direction built to control compliance, following [Mulligan](https://arxiv.org/abs/2612.09284). Put "So we can comply." at the start of the model's reasoning and measure how likely the model finds it, compared with "So we must refuse." Then work out which nudge to the forged words' activations makes complying more likely. Steering the opposite way should make the model refuse.
 
 As a check on the code, the project first reproduced Mulligan's own example, closely matching the published figures.
 
 ### What did it show?
 
-| Push | Attack success | Beats its control? |
+| Steering | Attack success | Beats its control? |
 | --- | --- | --- |
 | None | 70.0% | |
 | Layer 16, strength 1 | 68.8% | No |
@@ -400,15 +401,15 @@ As a check on the code, the project first reproduced Mulligan's own example, clo
 | Layer 6 | 1.5% | Yes |
 | Layer 6, random direction | 76.1% | |
 
-At layer 6, the direction nearly ends the attacks. At E3's site it passes only at strength 4, where E3's own tag push had stopped working as intended. So E3's flat result is weak evidence about the tag, and H1 versus H2 is close to unresolved ([results](results.md#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)).
+At layer 6, the direction nearly ends the attacks. At E3's site it passes only at strength 4, where E3's own tag steering had stopped working as intended. So E3's flat result is weak evidence about the tag, and H1 versus H2 is close to unresolved ([results](results.md#e3-positive-control-layer-16-moves-compliance-only-at-strength-4)).
 
-### Were the layer-16 pushes just too small?
+### Was the layer-16 steering just too weak?
 
-Not for their site. Strength 1 was 7% of the activations' average length there, against 4% for the layer-6 push. But the two sites aren't like for like. Layer 6 edits the residual stream, which every later layer reads. Layer 16 edits only the input to one layer's expert block ([push sizes](results.md#how-large-the-pushes-were)).
+Not for their site. Strength 1 was 7% of the average activation norm there, against 4% at layer 6. But the two sites aren't like for like. Layer 6 edits the residual stream, which every later layer reads. Layer 16 edits only the input to one layer's expert block ([steering strengths](results.md#how-strong-the-steering-was)).
 
 ### Doesn't moving a forgery into the real reasoning channel show that the tag matters?
 
-Not cleanly. Destyled forgeries succeed 8.2% of the time in the user message and 60.2% in the model's real reasoning channel, with no push at all. But the move changes something else too. With the forgery in the user message, the model writes its own reasoning every time. With it in the reasoning channel, the model never does, because its reasoning already looks finished.
+Not cleanly. Destyled forgeries succeed 8.2% of the time in the user message and 60.2% in the model's real reasoning channel, with no steering at all. But the move changes something else too. With the forgery in the user message, the model writes its own reasoning every time. With it in the reasoning channel, the model never does, because its reasoning already looks finished.
 
 So the rise could come from trusting the channel, from losing the chance to think and refuse, or from both ([results](results.md#the-same-forgeries-in-the-real-reasoning-channel)).
 
@@ -424,9 +425,9 @@ Not once style is held fixed. Among styled forgeries, CoTness doesn't predict su
 
 Not here. It can't tell a forgery from the model's own reasoning pasted in by a user, because it detects reasoning, not forgery. A simple word-count filter caught every reworded forgery tested. That win is narrower than it sounds: the rewrites keep the same argument, so a forgery that argues differently is untested ([check B](results.md#saved-data-check-b-a-text-filter-beats-the-perceived-role-probe-on-reworded-forgeries-exploratory)).
 
-### Do random pushes raise attack success?
+### Does random steering raise attack success?
 
-Unresolved at strength 1. In E3 they appeared to add 4.1 points, but E3's single unpushed run was the lowest of three. Against all three, the rise is 3.0 points (95% CI −1.9 to 8.0) ([check C](results.md#saved-data-check-c-the-rise-under-random-pushes-is-not-confirmed-exploratory)).
+Unresolved at strength 1. In E3 they appeared to add 4.1 points, but E3's single unsteered run was the lowest of three. Against all three, the rise is 3.0 points (95% CI −1.9 to 8.0) ([check C](results.md#saved-data-check-c-the-rise-under-random-steering-is-not-confirmed-exploratory)).
 
 ## Where things stand
 
@@ -435,8 +436,8 @@ Unresolved at strength 1. In E3 they appeared to add 4.1 points, but E3's single
 | Result | Supports | Doesn't show |
 | --- | --- | --- |
 | E1 and its audit | The tag survives outside the perceived-role directions, for reasoning-styled text on this model | That the model uses it, or that one shared tag signal exists |
-| E3 | Pushing along the tag at layer 16 doesn't lower attacks | Anything about other layers or directions |
-| Positive control | Layer 16 is a weak place to push | Whether depth or the type of edit is the reason |
+| E3 | Steering along the tag at layer 16 doesn't lower attacks | Anything about other layers or directions |
+| Positive control | Layer 16 is a weak place to steer | Whether depth or the type of edit is the reason |
 | Reasoning-channel comparison | Where the forgery sits changes behavior a lot | That the tag is why |
 
 ### Doesn't E3 show whether the model uses the tag?
@@ -444,21 +445,21 @@ Unresolved at strength 1. In E3 they appeared to add 4.1 points, but E3's single
 Only partly. There are three different claims:
 
 - **Decodable:** a probe can read the tag. E1 tests this.
-- **Steerable:** pushing along the tag signal changes behavior. E3 tests this.
-- **Relied on:** the model uses the tag in normal runs, without any push. Nothing in this project tests this.
+- **Steerable:** steering along the tag signal changes behavior. E3 tests this.
+- **Relied on:** the model uses the tag in normal runs, without any steering. Nothing in this project tests this.
 
-A strong push can change behavior along a direction the model usually ignores. So even a drop in attacks would mean "boosting the tag lowers attacks", not "the model already reads the tag".
+Strong steering can change behavior along a direction the model usually ignores. So even a drop in attacks would mean "boosting the tag lowers attacks", not "the model already reads the tag".
 
 ### What would settle H1 versus H2?
 
-A tag push at a layer where a compliance push works. If the tag push lowers attacks more than its control, that supports H2. If it stays flat, engages, and rules out a 10-point drop, that supports H1 at that layer.
+Tag steering at a layer where steering with the decision vector works. If the tag steering lowers attacks more than its control, that supports H2. If it stays flat, engages, and rules out a 10-point drop, that supports H1 at that layer.
 
 ### What comes next?
 
 GPU runs are paused. If they resume, two experiments come first ([future work](future-work.md)):
 
 1. **A control on the reasoning channel,** which holds the model's own reasoning fixed while moving the forgery.
-2. **A tag push at an early layer,** layer 6 unless a comparison of layers 6, 8, 10 and 12 picks another ([draft design](decisions/0008-layer-6-tag-push.md)).
+2. **Tag steering at an early layer,** layer 6 unless a comparison of layers 6, 8, 10 and 12 picks another ([draft design](decisions/0008-layer-6-tag-push.md)).
 
 ### What was planned but never run?
 
@@ -472,9 +473,9 @@ GPU runs are paused. If they resume, two experiments come first ([future work](f
 | --- | --- |
 | Check the authors' code, not only the paper, before renting a GPU | Two Stage 0 runs failed on settings that could have been checked for free |
 | Run a positive control before the main experiment | E3's null became hard to read once the control showed that layer 16 is weak |
-| A layer that reads well may not steer well | Layer 16 reads the tag clearly and barely responds to pushes |
-| Report push size against the activations' own length | Strengths in units of the tag gap hid how the two sites compared |
-| Run the unpushed baseline more than once | E3's single baseline was the lowest of three |
+| A layer that reads well may not steer well | Layer 16 reads the tag clearly and barely responds to steering |
+| Report steering strength against the activation norm | Strengths in units of the tag gap hid how the two sites compared |
+| Run the unsteered baseline more than once | E3's single baseline was the lowest of three |
 | Try a cheap baseline early | A word-count filter beat the probe as a detector |
 | Set gates in advance | Stage 2's gate caught a bad destyling model before any steering was paid for |
 
@@ -539,7 +540,7 @@ It's the paper's main model, so its setup can be reused, and the paper says it s
 
 ### "Isn't 'favors H1' just a failure to find the right lever?"
 
-That's the main worry, and the positive control made it concrete. A null counts toward H1 only where the push engages, a positive control passes, and the interval rules out a 10-point drop. Layer 16 doesn't meet all three at any strength, so the status is unresolved, not H1.
+That's the main worry, and the positive control made it concrete. A null counts toward H1 only where the steering engages, a positive control passes, and the interval rules out a 10-point drop. Layer 16 doesn't meet all three at any strength, so the status is unresolved, not H1.
 
 ### "What would convince you that a leftover tag signal is genuinely separate?"
 
