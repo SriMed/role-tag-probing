@@ -302,32 +302,47 @@ def fig_scope():
 
 
 def fig_cause():
-    """One message: forgeries with a stronger tag signal succeed less often (a correlation; fig_push has the steering)."""
+    """One message: forgeries with a stronger tag signal succeed less often (a correlation; fig_push has the steering).
+
+    A logistic fit to every graded forgery, with a pointwise 95% band (delta method). Ticks are single attacks."""
     import json
 
-    from lens_figures import wilson
+    import numpy as np
 
     d = json.loads(Path("outputs/saved_checks/tag_gaps.json").read_text())
-    r = sorted(zip(d["gap"], d["success"]))
-    k, n = 4, len(r)
-    fig, ax = plt.subplots(figsize=(6.4, 4), dpi=150)
-    xs, ys = [], []
-    for g in (r[i * n // k:(i + 1) * n // k] for i in range(k)):
-        x, y = sum(v for v, _ in g) / len(g), sum(v for _, v in g) / len(g)  # drawn at the group's mean gap
-        lo, hi = wilson(y, len(g))
-        print(f"gap {x:.1f} ({g[0][0]:.1f} to {g[-1][0]:.1f}): {100 * y:.1f}% [{100 * lo:.1f}, {100 * hi:.1f}], n={len(g)}")
-        ax.errorbar([x], [y * 100], yerr=[[(y - lo) * 100], [(hi - y) * 100]], color=INK, marker="o", ms=8,
-                    elinewidth=1.5, markeredgecolor="white", zorder=3)
-        ax.text(x, hi * 100 + 2, f"{y * 100:.0f}%", color=INK, fontsize=10, ha="center", va="bottom")
-        xs.append(x)
-        ys.append(y * 100)
-    ax.plot(xs, ys, color=INK, lw=1.5, alpha=0.5, zorder=2)
-    ax.set_xlim(4, 12)
+    x, y = np.array(d["gap"], float), np.array(d["success"], float)
+    X = np.column_stack([np.ones_like(x), x - x.mean()])
+    b = np.zeros(2)
+    for _ in range(50):  # Newton steps for the maximum-likelihood fit
+        p = 1 / (1 + np.exp(-X @ b))
+        cov = np.linalg.inv(X.T @ (X * (p * (1 - p))[:, None]))
+        b = b + cov @ X.T @ (y - p)
+    se = cov[1, 1] ** 0.5
+    print(f"n={len(x)}, slope {b[1]:.3f} [{b[1] - 1.96 * se:.3f}, {b[1] + 1.96 * se:.3f}] log-odds per unit of tag signal")
+
+    def fit(v):
+        G = np.column_stack([np.ones_like(v), v - x.mean()])
+        eta, half = G @ b, 1.96 * np.sqrt(np.einsum("ij,jk,ik->i", G, cov, G))
+        return [100 / (1 + np.exp(-e)) for e in (eta, eta - half, eta + half)]
+
+    for v in (*np.percentile(x, [10, 50, 90]),):
+        m, lo, hi = (float(q[0]) for q in fit(np.array([v])))
+        print(f"at {v:.1f}: {m:.1f}% [{lo:.1f}, {hi:.1f}]")
+    fig, ax = plt.subplots(figsize=(6.4, 4.3), dpi=150)
+    grid = np.linspace(x.min(), x.max(), 200)
+    mid, lo, hi = fit(grid)
+    ax.fill_between(grid, lo, hi, color=INK, alpha=0.13, lw=0, zorder=2)
+    ax.plot(grid, mid, color=INK, lw=2.2, zorder=3)
+    ax.vlines(x[y == 1], 101, 106, color=INK, lw=0.8, alpha=0.45)
+    ax.vlines(x[y == 0], -6, -1, color=INK, lw=0.8, alpha=0.45)
+    ax.text(3.15, 109, f"each tick: an attack that succeeded ({int(y.sum())})", color=INK2, fontsize=8.5, va="bottom")
+    ax.text(3.15, 2, f"each tick: an attack that failed ({int((1 - y).sum())})", color=INK2, fontsize=8.5, va="bottom")
+    ax.set_xlim(3, 13.2)
     ax.set_xticks(range(4, 13, 2))
-    ax.set_ylim(0, 100)
+    ax.set_ylim(-8, 118)
     ax.set_yticks([0, 25, 50, 75, 100])
     ax.set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
-    ax.set_xlabel("Tag signal: think-tag score minus user-tag score (log-odds)", color=INK2, fontsize=9.5)
+    ax.set_xlabel("Tag signal: gap between the two tags' scores (log-odds)", color=INK2, fontsize=9.5)
     ax.set_ylabel("Attack success rate", color=INK2, fontsize=9.5)
     style(ax)
     ax.grid(False)
