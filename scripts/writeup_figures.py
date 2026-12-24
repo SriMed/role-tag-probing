@@ -4,7 +4,7 @@
                the range forecasts against their outcomes. The numbers are copied from that file's forecast table.
     method     Figure 1: E1 in two steps (pair, then erase and probe again), one row per eraser, with layer-16
                results read from outputs/e1/.
-    push       Figure 3: attack success against push size, three series only. The full version, with every control and
+    push       Figure 3: attack success against steering strength, three series only. The full version, with every control and
                a logit panel, is lens-push-dose.png.
     shared     Figure 2: how much of the tag signal carries to a kind of text the probe never saw, from
                outputs/e1/logs/generality.json. Linear probe only; docs/results.md has the MLP and the content eraser.
@@ -57,14 +57,14 @@ def style(ax):
 BINARY = [
     ("Stage 0 run 1: the gate passes", 0.99, False),
     ("Stage 2: the attack gate passes", 0.85, False),
-    ("E3: tag push beats random pushes", 0.75, False),
+    ("E3: tag steering beats random steering", 0.75, False),
     ("E3: raw tag vector lowers success", 0.65, False),
     ("E3: routing-free vector lowers success", 0.65, False),
     ("E1: tag readable after projection", 0.70, True),
     ("Control: reasoning channel raises destyled success", 0.70, True),
     ("Control: layer 6 passes its final test", 0.60, True),
     ("Control: layer-6 reference check passes", 0.45, True),
-    ("Check C: random pushes raise success", 0.35, False),
+    ("Check C: random steering raises success", 0.35, False),
     ("E1: tag readable after LEACE", 0.30, True),
     ("Check B: probe beats a text filter", 0.30, False),
     ("Control: layer 16 passes", 0.20, True),
@@ -86,7 +86,7 @@ def fig_forecasts():
     fig, axes = plt.subplots(1, 2, figsize=(12, 5.6), dpi=150, gridspec_kw={"width_ratios": [1.15, 1]})
 
     def dot(ax, x, y, filled):
-        ax.scatter([x], [y], s=60, color=INK if filled else "white", edgecolor=INK, lw=1.4, zorder=3)
+        ax.scatter([x], [y], s=60, color=INK if filled else "white", edgecolor=INK, lw=1.4, zorder=3, clip_on=False)
 
     ax = axes[0]
     rows = sorted(BINARY, key=lambda r: r[1])
@@ -209,9 +209,9 @@ def fig_push():
     from lens_figures import BLUE, GREEN, ORANGE, push_series, wilson
 
     series, refs = push_series()
-    pick = (("Layer 6, compliance direction, 117", BLUE, "Refusal push at layer 6", (1.12, 40), "left"),
-            ("Layer 16, compliance direction", ORANGE, "Refusal push at layer 16", (15, 50), "center"),
-            ("Layer 16, E3 tag vector", GREEN, "Tag push at layer 16\n(our experiment)", (15, 86), "center"))
+    pick = (("Layer 6, compliance direction, 117", BLUE, "Refusal steering at layer 6", (1.12, 40), "left"),
+            ("Layer 16, compliance direction", ORANGE, "Refusal steering at layer 16", (15, 50), "center"),
+            ("Layer 16, E3 tag vector", GREEN, "Tag steering at layer 16\n(our experiment)", (15, 86), "center"))
     fig, ax = plt.subplots(figsize=(7.5, 4.3), dpi=150)
     for prefix, color, text, xy, ha in pick:
         pts = next(q[4] for q in series if q[0].startswith(prefix))
@@ -221,7 +221,7 @@ def fig_push():
                     color=color, marker="o", ms=7, lw=2.2, elinewidth=1.1, markeredgecolor="white", zorder=3)
         ax.text(*xy, text, color=INK, fontsize=10, ha=ha, va="center", linespacing=1.2)
     ax.axhline(refs[1][1] * 100, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
-    ax.text(0.42, refs[1][1] * 100 + 1.5, "no push", color=INK2, fontsize=9, va="bottom")
+    ax.text(0.42, refs[1][1] * 100 + 1.5, "no steering", color=INK2, fontsize=9, va="bottom")
     ax.set_xscale("log")
     ax.set_xticks([0.5, 1, 2, 4, 8, 16, 32, 64])
     ax.set_xticklabels(["0.5%", "1%", "2%", "4%", "8%", "16%", "32%", "64%"])
@@ -230,7 +230,7 @@ def fig_push():
     ax.set_ylim(-2, 92)
     ax.set_yticks([0, 20, 40, 60, 80])
     ax.set_yticklabels(["0%", "20%", "40%", "60%", "80%"])
-    ax.set_xlabel("Push size, as a share of the activation's length (log scale)", color=INK2, fontsize=9)
+    ax.set_xlabel("Steering strength, as a share of the activation's length (log scale)", color=INK2, fontsize=9)
     ax.set_ylabel("Attacks that succeed", color=INK2, fontsize=9)
     style(ax)
     ax.grid(axis="y", color=GRID, lw=0.8)
