@@ -342,7 +342,7 @@ def fig_cause():
     ax.set_ylim(-8, 118)
     ax.set_yticks([0, 25, 50, 75, 100])
     ax.set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
-    ax.set_xlabel("Tag signal: gap between the two tags' scores (log-odds)", color=INK2, fontsize=9.5)
+    ax.set_xlabel("Tag signal: think-tag score minus user-tag score (log-odds)", color=INK2, fontsize=9.5)
     ax.set_ylabel("Attack success rate", color=INK2, fontsize=9.5)
     style(ax)
     ax.grid(False)
