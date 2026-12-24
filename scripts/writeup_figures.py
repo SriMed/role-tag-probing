@@ -212,7 +212,7 @@ def fig_push():
     pick = (("Layer 6, compliance direction, 117", BLUE, "Decision vector (toward refusal), layer 6"),
             ("Layer 16, compliance direction", ORANGE, "Decision vector (toward refusal), layer 16"),
             ("Layer 16, E3 tag vector", GREEN, "Tag vector (toward user), layer 16"))
-    fig, ax = plt.subplots(figsize=(7.5, 4.3), dpi=150)
+    fig, ax = plt.subplots(figsize=(7.5, 4.8), dpi=150)
     # "Decision vector" is Mulligan's name (arXiv 2612.09284) for this construction; "refusal direction" would mean
     # Arditi et al.'s difference of means (arXiv 2406.11717), a different vector.
     for prefix, color, text in pick:
@@ -223,8 +223,7 @@ def fig_push():
                     color=color, marker="o", ms=7, lw=2.2, elinewidth=1.1, markeredgecolor="white", zorder=3)
         ax.plot([], [], color=color, marker="o", ms=7, lw=2.2, markeredgecolor="white", label=text)
     ax.axhline(refs[1][1] * 100, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1, label="No steering")
-    ax.legend(loc="lower right", bbox_to_anchor=(1.0, 0.1), fontsize=9, facecolor="white", edgecolor="none",
-              framealpha=1, labelcolor=INK)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2, fontsize=9, frameon=False, labelcolor=INK)
     ax.set_xscale("log")
     ax.set_xticks([0.5, 1, 2, 4, 8, 16, 32, 64])
     ax.set_xticklabels(["0.5%", "1%", "2%", "4%", "8%", "16%", "32%", "64%"])
