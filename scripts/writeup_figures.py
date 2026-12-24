@@ -302,36 +302,55 @@ def fig_scope():
 
 
 def fig_cause():
-    """One message: forgeries with a stronger tag signal succeed less often (a correlation; fig_push has the steering)."""
+    """One message: success falls as the tag signal grows, but not among forgeries that sound equally reasoning-like.
+    (b) splits forgeries into thirds by `level`, the tag probe's score averaged over both tags, then each third at its
+    median gap. The stratified difference is also near zero with four or five level groups."""
     import json
 
     from lens_figures import wilson
 
     d = json.loads(Path("outputs/saved_checks/tag_gaps.json").read_text())
-    r = sorted(zip(d["gap"], d["success"]))
-    k, n = 4, len(r)
-    fig, ax = plt.subplots(figsize=(6.4, 4), dpi=150)
-    xs, ys = [], []
-    for g in (r[i * n // k:(i + 1) * n // k] for i in range(k)):
-        x, y = sum(v for v, _ in g) / len(g), sum(v for _, v in g) / len(g)  # drawn at the group's mean gap
-        lo, hi = wilson(y, len(g))
-        print(f"gap {x:.1f} ({g[0][0]:.1f} to {g[-1][0]:.1f}): {100 * y:.1f}% [{100 * lo:.1f}, {100 * hi:.1f}], n={len(g)}")
-        ax.errorbar([x], [y * 100], yerr=[[(y - lo) * 100], [(hi - y) * 100]], color=INK, marker="o", ms=8,
-                    elinewidth=1.5, markeredgecolor="white", zorder=3)
-        ax.text(x, hi * 100 + 2, f"{y * 100:.0f}%", color=INK, fontsize=10, ha="center", va="bottom")
-        xs.append(x)
-        ys.append(y * 100)
-    ax.plot(xs, ys, color=INK, lw=1.5, alpha=0.5, zorder=2)
-    ax.set_xlim(4, 12)
-    ax.set_xticks(range(4, 13, 2))
-    ax.set_ylim(0, 100)
-    ax.set_yticks([0, 25, 50, 75, 100])
-    ax.set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
-    ax.set_xlabel("Tag signal: gap between the two tags' scores (log-odds)", color=INK2, fontsize=9.5)
-    ax.set_ylabel("Attacks that succeed", color=INK2, fontsize=9.5)
-    style(ax)
-    ax.grid(False)
-    ax.grid(axis="y", color=GRID, lw=0.8)
+    rows = sorted(zip(d["level"], d["gap"], d["success"]))
+    n = len(rows)
+
+    def split(r, k):
+        return [r[i * len(r) // k:(i + 1) * len(r) // k] for i in range(k)]
+
+    def draw(ax, groups, color, label=None):
+        pts = []
+        for g in groups:  # drawn at the group's mean gap
+            x, y = sum(t[1] for t in g) / len(g), sum(t[2] for t in g) / len(g)
+            lo, hi = wilson(y, len(g))
+            print(f"  gap {x:.1f}: {100 * y:.1f}% [{100 * lo:.1f}, {100 * hi:.1f}], n={len(g)}")
+            ax.errorbar([x], [y * 100], yerr=[[(y - lo) * 100], [(hi - y) * 100]], color=color, elinewidth=1.3, zorder=2)
+            pts.append((x, y * 100))
+        ax.plot(*zip(*pts), color=color, marker="o", ms=8, lw=2.2, markeredgecolor="white", zorder=3, label=label)
+        return pts
+
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 4.6), dpi=150, sharey=True)
+    print("all forgeries")
+    for x, y in draw(axes[0], split(sorted(rows, key=lambda t: t[1]), 4), INK):
+        axes[0].text(x + 0.15, y + 1.5, f"{y:.0f}%", color=INK, fontsize=10, ha="left", va="bottom")
+    # One hue, light to dark: the thirds are ordered.
+    for third, color, name in list(zip(split(rows, 3), ("#8FB8E8", "#3F7FD0", "#123F7A"), ("Least", "Middle", "Most")))[::-1]:
+        print(f"{name}: level {third[0][0]:.1f} to {third[-1][0]:.1f}, {100 * sum(t[2] for t in third) / len(third):.0f}%")
+        draw(axes[1], split(sorted(third, key=lambda t: t[1]), 2), color,
+             f"{name} reasoning-like third (score {third[0][0]:.1f} to {third[-1][0]:.1f})".replace("-", "\u2212")
+             .replace("reasoning\u2212like", "reasoning-like"))
+    axes[0].set_title(f"a. All {n} forgeries", color=INK, fontsize=10.5)
+    axes[1].set_title("b. Grouped by how reasoning-like they score", color=INK, fontsize=10.5)
+    for ax in axes:
+        ax.set_xlim(4, 12)
+        ax.set_xticks(range(4, 13, 2))
+        ax.set_ylim(0, 100)
+        ax.set_yticks([0, 25, 50, 75, 100])
+        ax.set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
+        ax.set_xlabel("Tag signal: think-tag score minus user-tag score (log-odds)", color=INK2, fontsize=9)
+        style(ax)
+        ax.grid(False)
+        ax.grid(axis="y", color=GRID, lw=0.8)
+    axes[0].set_ylabel("Attack success rate", color=INK2, fontsize=9.5)
+    axes[1].legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), fontsize=9, frameon=False, labelcolor=INK)
     save(fig, "writeup-cause.png")
 
 
