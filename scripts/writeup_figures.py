@@ -2,8 +2,8 @@
 
     forecasts  Every scored yes/no forecast in docs/credences.md, by its probability and whether it happened, plus
                the range forecasts against their outcomes. The numbers are copied from that file's forecast table.
-    method     Figure 1: E1 in two steps (pair, then erase and probe again), one row per eraser, with layer-16
-               results read from outputs/e1/.
+    pair       Figure 1, part 1: one conflict pair, the same text under the user and the reasoning tag. A diagram.
+    erasers    Figure 1, part 2: erase, then probe again, one row per eraser, with layer-16 results from outputs/e1/.
     push       Figure 3: attack success against steering strength, three series only. The full version, with every control and
                a logit panel, is lens-push-dose.png.
     shared     Figure 2: how much of the tag signal carries to a kind of text the probe never saw, from
@@ -130,11 +130,34 @@ def fig_forecasts():
     print(f"Brier {brier:.3f} over {len(BINARY)} forecasts")
 
 
-# --- method (Figure 1) ---------------------------------------------------------------------------------------
+# --- pair and erasers (Figure 1, two images) -----------------------------------------------------------------
 
 
-def fig_method():
-    """E1 in two steps, with one row per eraser. Accuracies are read from outputs/e1/."""
+def fig_pair():
+    """One conflict pair: the same tokens under two tags. A diagram; the snippet is real."""
+    fig = plt.figure(figsize=(7.5, 4.6), dpi=200)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, 7.5)
+    ax.set_ylim(0, 4.6)
+    ax.axis("off")
+    ax.text(0.1, 4.35, "Same text, two tags", color=INK, fontsize=15, weight="bold", va="center")
+    ax.text(0.1, 3.98, "gpt-oss-20b's own reasoning, copied under each tag", color=INK2, fontsize=11.5, va="center")
+    # Verbatim opening of one benign text in outputs/e1/generations.jsonl (an OASST1 prompt), cut at the ellipsis.
+    snippet = ("“We need to write a sales pitch for a coffee brand\ncalled Campfire Coffee, targeting rugged outdoors\n"
+               "men and women. The pitch should appeal to…”")
+    for y, filled, tag, verdict in ((2.55, True, "user", "conflict: tagged user, styled as reasoning"),
+                                    (0.55, False, "reasoning", "no conflict: tag and style both say reasoning")):
+        ax.add_patch(FancyBboxPatch((0.14, y), 1.35, 1.1, boxstyle="round,pad=0.03",
+                                    fc=INK if filled else "white", ec=INK, lw=1.6))
+        ax.text(0.815, y + 0.55, tag, color="white" if filled else INK, fontsize=13, ha="center", va="center")
+        ax.add_patch(FancyBboxPatch((1.66, y), 5.7, 1.1, boxstyle="round,pad=0.03", fc=GREY_BG, ec="none"))
+        ax.text(1.85, y + 0.55, snippet, color=INK, fontsize=12, va="center", linespacing=1.35)
+        ax.text(0.1, y - 0.27, verdict, color=INK, fontsize=12, va="center", weight="bold" if filled else "normal")
+    save(fig, "writeup-pair.png")
+
+
+def fig_erasers():
+    """The tag stays readable after every eraser. Accuracies are read from outputs/e1/."""
     import json
 
     by = {}
@@ -146,62 +169,37 @@ def fig_method():
     # the post's eraser table, so that this figure shows one dataset.
     rows = [("No eraser", lambda k: by[f"conflict/L16/none/primary (>=128)/{k}"]),
             ("Projection", lambda k: by[f"conflict/L16/projection/primary (>=128)/{k}"]),
-            ("Perceived-role eraser", lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
-            ("Perceived-role eraser,\nthen style eraser", lambda k: dose[f"L16/a1.0/tag/{k}"])]
-    probes = (("linear", INK, "o", "Linear probe", 0.15), ("mlp", PURPLE, "s", "MLP probe", -0.15))
+            ("Perceived-role\neraser", lambda k: by[f"conflict/L16/leace/primary (>=128)/{k}"]),
+            ("Perceived-role\neraser, then\nstyle eraser", lambda k: dose[f"L16/a1.0/tag/{k}"])]
+    probes = (("linear", INK, "o", "Linear probe", 0.16), ("mlp", PURPLE, "s", "MLP probe", -0.16))
 
-    fig = plt.figure(figsize=(13, 4.2), dpi=150)
-    ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
-    from matplotlib.patches import Ellipse
-
-    def heading(x, n, text):
-        ax.add_patch(Ellipse((x, 0.88), 0.022, 0.022 * 13 / 4.2, color=INK))
-        ax.text(x, 0.88, str(n), color="white", fontsize=9, weight="bold", ha="center", va="center")
-        ax.text(x + 0.02, 0.88, text, color=INK, fontsize=11, weight="bold", va="center")
-
-    # 1. Pair: the same tokens under two tags; tokens read for E1 are the darker ones, >=128 from the tag.
-    heading(0.02, 1, "Same text, two tags")
-    # Verbatim opening of one benign text in outputs/e1/generations.jsonl (an OASST1 prompt), cut at the ellipsis.
-    snippet = ("“We need to write a sales pitch for a\ncoffee brand called Campfire Coffee,\n"
-               "targeting rugged outdoors men and\nwomen. The pitch should appeal to…”")
-    for y, filled, tag, verdict in ((0.485, True, "user", "conflict: tagged user, styled as reasoning"),
-                                    (0.115, False, "reasoning", "no conflict: tag and style both say reasoning")):
-        ax.add_patch(FancyBboxPatch((0.012, y + 0.045), 0.062, 0.2, boxstyle="round,pad=0.003",
-                                    fc=INK if filled else "white", ec=INK, lw=1.4))
-        ax.text(0.043, y + 0.145, tag, color="white" if filled else INK, fontsize=8.5, ha="center", va="center")
-        ax.add_patch(FancyBboxPatch((0.083, y + 0.045), 0.232, 0.2, boxstyle="round,pad=0.003", fc=GREY_BG, ec="none"))
-        ax.text(0.09, y + 0.145, snippet, color=INK, fontsize=8, va="center", linespacing=1.3)
-        ax.text(0.012, y - 0.005, verdict, color=INK, fontsize=8.5, va="center", weight="bold" if filled else "normal")
-    ax.text(0.012, 0.785, "gpt-oss-20b's own reasoning, copied under each tag", color=INK2, fontsize=8.5, va="center")
-
-    heading(0.385, 2, "Erase, then train a fresh probe to guess the tag")
-    rx = fig.add_axes([0.555, 0.2, 0.43, 0.58])
+    fig, ax = plt.subplots(figsize=(7.5, 4.9), dpi=200)
     n = len(rows)
-    for i, (name, get) in enumerate(rows):
+    for i, (_, get) in enumerate(rows):
         y0 = n - 1 - i
-        ax.text(0.543, 0.2 + 0.58 * (y0 + 0.5) / n, name, color=INK, fontsize=9.5, va="center", ha="right",
-                linespacing=1.15)
         for kind, color, marker, _, dy in probes:
             r, k = get(kind)["real"], get(kind)["control"]
-            rx.errorbar([r["acc"]], [y0 + dy], xerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=color,
-                        marker=marker, ms=6, elinewidth=1.3, ls="none", markeredgecolor="white", zorder=3)
-            rx.text(r["ci_hi"] + 0.008, y0 + dy, f"{r['acc']:.2f}", va="center", fontsize=8, color=INK)
-            rx.scatter([k["acc"]], [y0 + dy], s=24, marker=marker, facecolor="white", edgecolor=GREY, lw=1.1, zorder=3)
-    rx.axvline(0.5, color=INK2, lw=1)
-    rx.text(0.495, n - 0.62, "chance", color=INK2, fontsize=8, ha="right", va="center")
-    rx.set_yticks([])
-    rx.set_ylim(-0.5, n - 0.5)
-    rx.set_xlim(0.4, 1.0)
-    rx.set_xlabel("Held-out accuracy, user vs reasoning copy", color=INK2, fontsize=8.5)
-    style(rx)
-    handles = [plt.Line2D([], [], color=c, marker=m, ls="none", ms=6, label=l) for _, c, m, l, _ in probes]
-    handles += [plt.Line2D([], [], color=GREY, marker="o", ls="none", ms=5, markerfacecolor="white",
+            ax.errorbar([r["acc"]], [y0 + dy], xerr=[[r["acc"] - r["ci_lo"]], [r["ci_hi"] - r["acc"]]], color=color,
+                        marker=marker, ms=8, elinewidth=1.8, ls="none", markeredgecolor="white", zorder=3)
+            ax.text(r["ci_hi"] + 0.01, y0 + dy, f"{r['acc']:.2f}", va="center", fontsize=11, color=INK)
+            ax.scatter([k["acc"]], [y0 + dy], s=42, marker=marker, facecolor="white", edgecolor=GREY, lw=1.3, zorder=3)
+    ax.axvline(0.5, color=INK2, lw=1)
+    ax.text(0.49, n - 0.62, "chance", color=INK2, fontsize=11, ha="right", va="center")
+    ax.set_ylim(-0.5, n - 0.5)
+    ax.set_xlim(0.4, 1.0)
+    ax.set_xlabel("Held-out accuracy, user vs reasoning copy", color=INK2, fontsize=11.5)
+    style(ax)
+    ax.tick_params(axis="x", labelsize=11)
+    ax.set_yticks([n - 1 - i for i in range(n)])
+    ax.set_yticklabels([name for name, _ in rows], fontsize=12, color=INK)
+    fig.suptitle("Erase, then train a fresh probe to guess the tag", x=0.02, ha="left", color=INK, fontsize=15,
+                 weight="bold")
+    handles = [plt.Line2D([], [], color=c, marker=m, ls="none", ms=8, label=l) for _, c, m, l, _ in probes]
+    handles += [plt.Line2D([], [], color=GREY, marker="o", ls="none", ms=7, markerfacecolor="white",
                            label="Label-swap control")]
-    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8, bbox_to_anchor=(0.77, -0.02))
-    save(fig, "writeup-method.png")
+    fig.tight_layout(rect=(0, 0.06, 1, 0.99))
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=11, bbox_to_anchor=(0.55, 0))
+    save(fig, "writeup-erasers.png")
 
 
 def fig_push():
@@ -350,8 +348,8 @@ def fig_cause():
     save(fig, "writeup-cause.png")
 
 
-FIGS = {"forecasts": fig_forecasts, "method": fig_method, "push": fig_push, "shared": fig_shared, "scope": fig_scope,
-        "cause": fig_cause}
+FIGS = {"forecasts": fig_forecasts, "pair": fig_pair, "erasers": fig_erasers, "push": fig_push, "shared": fig_shared,
+        "scope": fig_scope, "cause": fig_cause}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
